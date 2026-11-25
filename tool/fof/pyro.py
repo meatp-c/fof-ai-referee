@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import commands, fire, geometry, options, rules, state
+from . import commands, defense, fire, geometry, options, rules, state
 
 
 def execute_pyro(s, recipient, name, o, prot):
@@ -85,12 +85,20 @@ def _pyro_signal(s, type_, target_card, name, o, prot):
     )
     if not code:
         return
+    if code in ("FPF", "FPL"):
+        if name != s.get("co_hq"):
+            raise rules.Violation(f"{code} signal: (CO HQ only) [RULE 4.4.1 p.30]")
+        defense.signal(s, code, prot)
+        return
     state.card(s, target_card).setdefault("pyro", []).append(type_)  # display only; removed in Clean Up (3.8), no VOF
     consequences = signal_recipients(s, type_, target_card, name)
     if code == "CF":
         for n in consequences:
             e = s["units"][n]
             if fire.is_firing(e):
+                if e.pop("fpl_firing", None):  # L650 [7.2.4 p.52]: Cease Fire ends a firing FPL, the marker goes
+                    e.pop("fpl", None)
+                    prot.append(f"{n}: remove the FPL marker, regular tripod machine gun again [7.2.4 p.52]")
                 fire.cease_fire(e)
                 prot.append(f"{n} ceases fire [4.2.4k]")
         fire.open_fire(s, prot)

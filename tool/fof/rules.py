@@ -88,17 +88,14 @@ ACTIONS = {
     "4.2.4i": ("Attempt to Call for Fire from an Off-Map Firing Agency", 1, "cff", "HQ", "4.2.4i p.25, 7.16 p.57"),
     "4.2.4j": ("Call for Indirect Fire from an On-Map Mortar", 1, "auto", "HQ", "4.2.4j p.25, 7.3.2 p.53"),
     "4.2.4k": ("Cease Fire", 1, "auto", "HQ", "4.2.4k p.26, 6.3.3 p.43"),
+    "4.2.4m": ("Fire FPF/FPL", 1, "auto", "CO_ONLY", "4.2.4m p.26, 7.16.2D p.58, 7.2.4 p.52"),
     "4.2.4l": ("Shift Fire", 1, "auto", "HQ", "4.2.4l p.26, 6.3.3 p.43"),
 }
 
 
-# 4.1.1 p.19: actions that need an HQ/Staff as originator even under General Initiative (Clarification 3). The rule also
-# lists Fire FPF or FPL (4.2.4m); that action is not implemented (no entry in ACTIONS, cmd_order refuses it as unknown),
-# so it is kept apart and joins the set once it is added to ACTIONS.
-HQ_REQUIRED_UNDER_GI = {"4.2.1b", "4.2.1d", "4.2.1e", "4.2.1f", "4.2.1g", "4.2.1h", "4.2.1l", "4.2.3i"}
-HQ_REQUIRED_UNDER_GI_NOT_IMPLEMENTED = {"4.2.4m"}  # Fire FPF or FPL [RULE 4.1.1 p.19, 4.2.4m]
+# 4.1.1 p.19: actions that need an HQ/Staff as originator even under General Initiative (Clarification 3), Fire FPF/FPL included
+HQ_REQUIRED_UNDER_GI = {"4.2.1b", "4.2.1d", "4.2.1e", "4.2.1f", "4.2.1g", "4.2.1h", "4.2.1l", "4.2.3i", "4.2.4m"}
 assert HQ_REQUIRED_UNDER_GI <= set(ACTIONS), "every GI exception must be an action of the menu"
-assert not HQ_REQUIRED_UNDER_GI_NOT_IMPLEMENTED & set(ACTIONS), "implemented: move it into HQ_REQUIRED_UNDER_GI"
 
 # Actions of the menu that 'order' does not carry out (no order handler): they stay in ACTIONS for cost, originator and
 # the GI rules, but are given with their own command.
@@ -171,7 +168,7 @@ SAVE_LIMIT = {"Green": (3, 2), "Line": (6, 4), "Veteran": (9, 6)}  # 4.1.3 p.20
 MAX_PER_IMPULSE = {"day": 6, "limited": 4}  # 4.1.3 p.20
 
 
-VOF_VALUE = {"Pinned": 2, "S": 0, "A": -1, "H": -3}  # 6.2.2 p.42 (A/S: A at Point Blank, otherwise S)
+VOF_VALUE = {"Pinned": 2, "S": 0, "A": -1, "H": -3, "FPL": -3}  # 6.2.2 p.42 (A/S: A at Point Blank, otherwise S)
 
 
 VOF_NAME = {
@@ -186,6 +183,7 @@ VOF_NAME = {
     "Sniper": "Sniper",
     "Pending": "Pending",
     "Indirect": "Heavy Weapons (Indirect Lay)",
+    "FPL": "Heavy Weapons (FPL)",
 }
 
 
@@ -278,12 +276,12 @@ DEFAULT_OPTIONS = {
     "U12_indirect_under_gi": (False, "Indirect Lay not allowed under General Initiative (reading a)"),
     "U13_target_marker_on_short": (
         False,
-        "no Target marker after Short: not a successful Call for Fire (K54, BGG 3457123)",
+        "no Target marker after Short: not a successful Call for Fire (K54, rules forum)",
     ),
     # campaign: open rules questions Normandy Mission 1 (normandy/regeln_normandy_m1.md, section U)
     "U14_phone_diagonal": (
         True,
-        "Phone lines also connect diagonally adjacent cards (cards count as adjacent diagonally, 5.1.2)",
+        "Phone lines also connect diagonally adjacent cards (adjacent includes diagonals, 1.2.6; the example of 4.3.4 p.28 shows diagonal links)",
     ),
     "U15_line_automatic": (
         True,
@@ -308,7 +306,7 @@ DEFAULT_OPTIONS = {
     ),
     "U21_pyro_all_units": (
         True,
-        "Signal applies to all units with LOS, including higher-ranking HQs (wording of 4.4.1; Stead says otherwise)",
+        "Signal applies to all units with LOS, including higher-ranking HQs (wording of 4.4.1; a rules forum ruling says otherwise)",
     ),
     "U22_ammo_empty_in_clean_up": (
         True,
@@ -376,6 +374,7 @@ PYRO_CODES_OFF = ("CF", "M2PO", "InfAP2PO", "M2SO", "InfAP2SO", "M2S")  # [RULE 
 
 
 PYRO_CODES_PAT = ("CF", "M2PO", "M2S")  # [RULE 4.4.1 p.30] Patrol Mission, plus M2RP#
+PYRO_CODES_DEF = ("CF", "FPF", "FPL", "M2S")  # [RULE 4.4.1 p.30] Defensive Mission
 
 
 PC_DRAWS = {

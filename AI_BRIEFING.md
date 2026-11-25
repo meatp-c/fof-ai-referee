@@ -12,7 +12,7 @@ It is the working contract that made the setup reliable over several hundred gam
 - The **physical board is the master**. The game state JSON kept by the tool (`fof.py`) is a shadow copy.
   If they disagree, the data gets corrected, never the board.
 - Source ranking: Series Rules · official clarifications/errata · the player's documented decisions · designer rulings
-  on BoardGameGeek · the AI's own reading (always marked as such).
+  from the rules forum · the AI's own reading (always marked as such).
 
 ## 2. How the board state reaches the AI
 The AI does not see the board. Everything goes through text:

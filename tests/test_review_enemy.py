@@ -152,6 +152,24 @@ def test_move_enemy_fixed_cover_to_fixed_cover_is_not_exposed(board):
     assert "Exposed" in board["units"]["G2"]["status"] and board["units"]["G2"]["area"] == "open"
 
 
+def test_l638_cover_tie_is_picked_by_the_drawn_marker(board):
+    """L638: two equal free Foxholes on the target card; --cover names the marker the R# chose [8.6.1E p.66]."""
+    from fof import enemy, rules
+
+    board["campaign"] = {}
+    board["cards"]["21"]["cover"] = [
+        {"id": "C1", "type": "Foxholes", "value": 1},
+        {"id": "C2", "type": "Foxholes", "value": 1},
+    ]
+    board["units"]["G1"] = _german("31")
+    prot = []
+    assert enemy.move_enemy(board, "G1", "21", prot, pick="c2")["id"] == "C2"
+    assert board["units"]["G1"]["area"] == "C2" and "tie with C1" in prot[0]
+    board["units"]["G2"] = _german("32")
+    with pytest.raises(rules.Violation, match="tied cover markers C1, C2"):
+        enemy.move_enemy(board, "G2", "21", [], pick="C3")
+
+
 def test_m26_seek_cover_takes_the_highest_free_marker(board):
     from fof import enemy
 
@@ -422,3 +440,15 @@ def test_chart_row_ids_and_tactic_columns(board):
     board["units"]["L1"] = unit("21", side="Enemy", vof=None, type="Leader", leader=True)
     row, col, res = enemy.enemy_row(board, "G1")
     assert row == "P1 Pinned, opponent on card, without cover (With Leader, 8.9)" and col == "4"
+
+
+def test_l644_point_blank_fire_ends_when_its_target_leaves_the_map(board):
+    """L644 [6.3.4]: the last enemy on the card moves off the map; the Point Blank fire cannot follow and ceases."""
+    from fof import enemy
+
+    board["units"]["US1"] = unit("21", target="21")
+    board["units"]["G1"] = _german("21")
+    prot = []
+    enemy.remove_enemy(board, "G1", prot, reason="Overrun", moved=True)
+    assert board["units"]["US1"]["target"] is None
+    assert any("cannot follow: Cease Fire" in p for p in prot)

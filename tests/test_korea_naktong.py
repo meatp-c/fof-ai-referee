@@ -338,7 +338,7 @@ def test_sniper_vof_marker_is_announced(board):
     assert any("remove the Sniper VOF marker" in z for z in state.marker_changes(s, pinned))
 
 
-# ---- L514 (replaces L496/E103) a team detached from an Exposed squad is NOT Exposed (Stead BGG 3727147)
+# ---- L514 (replaces L496/E103) a team detached from an Exposed squad is NOT Exposed (rules forum)
 def test_detached_team_not_exposed(board):
     from types import SimpleNamespace
 

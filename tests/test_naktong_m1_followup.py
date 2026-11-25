@@ -43,7 +43,7 @@ def test_unit_on_its_fire_team_side_takes_orders_from_any_hq(board):
 
 
 def test_gi_skill_any_time_in_the_gi_impulse(board, quiet):
-    """K49 (BGG 3597449): the General Initiative skill may be used after the draw and after other GI Commands."""
+    """K49 (rules forum): the General Initiative skill may be used after the draw and after other GI Commands."""
     board["phase"] = "3.3.2d"
     board["units"]["1st PLT HQ"] = dict(_hq("1"), card="11", skills=["General Initiative"])
     with pytest.raises(rules.Violation, match="after the draw"):
@@ -443,7 +443,7 @@ def test_printed_edges_are_kept_by_card_number(board):
 
 
 def test_patrol_units_include_teams_from_hits():
-    """L623: Lost in the Dark picks among the patrol units including teams created by hit effects [BGG 3278500]."""
+    """L623: Lost in the Dark picks among the patrol units including teams created by hit effects [rules forum]."""
     from fof import campaign
 
     s = {

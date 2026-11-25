@@ -42,13 +42,18 @@ def saved(game):
 
 
 def test_h10_line_usage_is_one_text_and_names_the_unit():
-    assert cli.usage("line") == cli.usage("line") == "line <card> ok|cut | line lay <card> <unit>"
+    assert cli.usage("line") == "line <card> ok|cut | line lay <card> <unit> | line lay <card> (defensive setup)"
 
 
-@pytest.mark.parametrize("args", [["lay", "21"], ["lay"], ["21"]])
+@pytest.mark.parametrize("args", [["lay"], ["21"]])
 def test_h10_line_missing_arguments_are_violations(board, args):
     with pytest.raises(rules.Violation, match=r"Usage: line <card> ok\|cut \| line lay <card> <unit>"):
         comms.cmd_line(board, args)
+
+
+def test_h10_line_lay_without_unit_only_in_a_defensive_setup(board):
+    with pytest.raises(rules.Violation, match="Defensive Mission"):  # L634: 'line lay <card>' lays from the pool
+        comms.cmd_line(board, ["lay", "21"])
 
 
 def test_h10_line_wrong_result_word_names_the_usage(board):
@@ -322,7 +327,7 @@ def test_low_card_id_columns_from_ten():
 def test_low_messages_board_removed_and_gi_exceptions_consistent():
     assert not hasattr(messages, "board")
     assert rules.HQ_REQUIRED_UNDER_GI <= set(rules.ACTIONS)
-    assert "4.2.4m" in rules.HQ_REQUIRED_UNDER_GI_NOT_IMPLEMENTED and "4.2.4m" not in rules.ACTIONS
+    assert "4.2.4m" in rules.HQ_REQUIRED_UNDER_GI and "4.2.4m" in rules.ACTIONS  # L631: Fire FPF/FPL built
 
 
 def test_low_marker_summary_friendly_point_blank_upper_right(board):

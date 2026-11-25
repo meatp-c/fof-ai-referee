@@ -122,7 +122,7 @@ def radio_overview(s):
 
 def objective_status(s):
     """Mission objective CAC: eliminate all enemies [FM1 p.36], clear all PC markers [FM1 p.48]. campaign: secure objectives, clear rows."""
-    if "secure" in s.get("objective_rules", {}):
+    if {"secure", "defend_secure"} & set(s.get("objective_rules", {})):
         ok, txt = campaign.campaign_objective_status(s)
         return (
             txt

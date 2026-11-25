@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-11-25 (eleventh release)
+Defensive missions, built for Naktong River Mission 3 (a night defensive mission against the NKPA offensive) and
+played at the table to the end of the mission.
+- L653: rule citations name the rules forum in general instead of single threads.
+- L652: an enemy beyond a side boundary with no card straight ahead advances diagonally towards the staging area instead of leaving play (corrects L651).
+- L651: end-of-mission text for campaigns without replacements; no Infiltrate hint for a move into the Staging Area; the last-step Fire Team message names the Pinned marker; step.py clears lock files under .git/objects and .git/refs.
+- L650: a Cease Fire signal ends a firing FPL and removes its marker; the gun then opens fire as a regular tripod MG [7.2.4].
+- L649: the card count of an enemy Rally under VOF includes the Leader's extra card [8.9].
+- L648: a mortar section under an Out of Ammo marker (S VOF, Close range) may fire Point Blank [7.18.2, 7.3.1].
+- L647: a detached team opens fire at once when it has a valid target [6.1.1].
+- L646: VOF marker changes say whether to flip the marker (Small Arms/All Pinned, Automatic Weapons/Heavy Weapons) or swap it.
+- L645: a team conversion changes the range (Assault Team P, Fire Team C): a target out of reach ceases fire, an unengaged team opens fire [6.1.1].
+- L644: an enemy leaving the map (Overrun advance, Fall Back off-map) ends the Point Blank fire aimed at it; the shooters cease fire and open fire anew [6.3.4].
+- L643: Concentrate Fire with `--target=` on a card the unit does not fire at is refused instead of being booked against its real target [7.11.1].
+- L642: `retreat` takes `--area=<cover>`; 3.5.2 names no area, so a mission rule can put the retreating team under cover.
+- L641: Cease Fire removes the FPL marker only from a gun whose FPL already fires; a gun still waiting on its FPL keeps it [7.2.4].
+- L640: no Call for Fire from the Staging Area [2.5]; a move between Staging Area cards in a defensive mission is no longer refused as a move in front of the MLR.
+- L639: no map extension for a missing card two or more cards away while visibility is limited (night LOS is one card) [8.4.5, 5.4].
+- L638: an enemy unit moving onto a card with equally good free cover markers takes the marker drawn by R# (`--cover=<id>`) instead of always the first one [8.6.1E].
+- PC markers of a defensive mission are placed by the tool in the Enemy Activity Check Segment on every card of
+  the rows the mission's Attack Timing Table (`attack_timing`) gives for the turn (8.2.2). L631
+- The Main Line of Resistance (`mlr_row`): only Assault Teams may scout one row beyond it (2.4.1B). The events
+  Flanks are Open (the MLR and the unpinned units move back one row, a new row is asked for when needed) and Fall
+  Back with a free platoon move over the MLR (`--who= --to=`) move it. L631
+- Final Protective Fires (7.16.2D): `objective fpf <card> <agency>` before the mission on an unoccupied card in the
+  LOS of an observer; the CO HQ fires them with action 4.2.4m or a pyrotechnic signal; each turn one HE Fire
+  Mission of that agency until they run out or an observer orders Cease Fire (`--fpf=<agency>`). Rulings from the
+  rules forum. L631
+- Final Protective Lines (7.2.4): `setup <MG> --fpl=left|right` on tripod machine guns; the gun neither reacts nor
+  moves until the CO HQ orders the FPL (4.2.4m or a signal), then fires Heavy Weapons -3 along its diagonal like
+  grazing fire, without the Limited Visibility limit, 2 ammo per turn; Cease Fire or Shift Fire removes the marker.
+  L631
+- Objective `defend_secure` (secured cards behind the MLR) and the defensive experience points; `objective
+  foxholes <card> <n>` for missions that distribute Foxholes; signal codes of the defensive list (CF, FPF, FPL,
+  M2S). Before turn 1 the tool asks for a missing FPF marker and notes missing Foxholes. L631
+- Enemy casualties in front of the MLR on an unoccupied card are not captured automatically (3.5.1). L632
+- A defensive mission may keep units in its Staging Area (`setup_field.staging`). When an event asks for a new row
+  below row 1, `extend 0 <column> <terrain>` creates it and the Staging Area moves below it. L633
+- Before turn 1 of a defensive mission, `line lay <card>` puts a Phone Line from the pool on a card behind the MLR
+  (2.4.1B). L634
+- A phone chain over diagonally adjacent cards is confirmed by the example of 4.3.4 (p.28); the message names it instead of an open-question tag. L635
+- Package variant and placement messages cite the mission's package table instead of a fixed Normandy page. L636
+
 ## 2026-11-17 (tenth release)
 Updates from Naktong River Mission 2, Holding the Naktong Line, a Combat Patrols mission played with all three
 patrols. Combat Patrols no longer depend on the Normandy layout, and the rulings found on the rules forum after the
@@ -20,7 +63,7 @@ mission are built in.
 - Casualties carried onto the Casualty Collection Point are dropped there at once (no Command, 5.1.6B), so they
   are evacuated in the next Clean Up. L625
 - A Short on a Call for Fire places or moves no Target marker: it is not a successful call (developer ruling on
-  BGG). The open-question tag is gone. L626
+  the rules forum). The open-question tag is gone. L626
 - An enemy Concentrate Fire or Grenade Attack accepts a Cover marker id (`--unit=C1`) for the stack beneath it,
   like the friendly side. L627
 - Message texts: "smoke/Incoming lifted" when an Incoming ends; a unit that ceases fire only asks to remove the VOF
@@ -91,9 +134,9 @@ command names, sub-commands and options inside the engine, and the names of file
 - Tests: 581 tests in the full project (the kit skips those that need mission data). L560-L584
 - Rulings and fixes from the first Naktong mission:
   - A unit on its Fire Team side takes orders from any HQ or Staff, like a Limited Action Team, until it is back on
-    its front side (4.0; BGG 3455337, 3677806). L585
+    its front side (4.0; rules forum). L585
   - `gi skill <HQ>` uses the General Initiative skill at any time during the General Initiative impulse, also after
-    the draw and after other GI Commands (BGG 3597449). L586
+    the draw and after other GI Commands (rules forum). L586
   - A CO Staff gets its Initiative Command once per turn; calling `hq` for it a second time no longer grants another
     one. L587
   - A grenaded enemy that leaves the map (Fall Back off-map, retreat over the edge) leaves a Grenade Miss on its
@@ -200,7 +243,7 @@ with tests. It also adds the company jeep for Naktong River Mission 1.
 
 ## 2026-11-05 (seventh release)
 Engine updates from the first game of the Korea campaign at the table (Naktong River Mission 1, attempt 1 and most of
-attempt 2, counter attack included) and from a BGG research pass on open rules questions:
+attempt 2, counter attack included) and from a research pass on open rules questions:
 - Setup: rifle grenades as one 2-shot counter per platoon where the mission says so; free radios from the TO&E
   (`setup <unit> --device=<type>`); packages with a random number of units or a leader that joins a randomly drawn
   squad (`--leader-squad=<n>`); package variants with R# bands from the mission table (Naktong package 1:
@@ -358,7 +401,7 @@ patrols, three platoons one after the other):
 
 ## 2026-10-13 (third release)
 Engine updates found during Normandy Mission 4 play (counter attack, grenade fights, retreats and captures), plus
-the fall-back and grenade rulings collected from the BGG rules forum after the mission:
+the fall-back and grenade rulings collected from the rules forum after the mission:
 - New command `retreat <unit> [<card>]` (German `rueckzug`) for 3.5.2: checks whether a retreat is mandatory
   (unpinned, not Exposed, under a VOF; Litter Teams only with a casualty), picks the card one row towards the
   friendly edge without a VOF, then the highest C&C (ties by R#), the Litter Team takes the casualty along, the

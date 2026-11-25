@@ -96,10 +96,14 @@ Action ids follow the Action Menus (4.2.2a Move, 4.2.2b Move a Platoon, 4.2.2c I
   Naktong counter attack and enemy tank priorities, played at the table to the end of the mission (three attempts,
   rain and night turns, the planned counter attack with Human Waves and a T-34/85) and through the between-missions
   sequence.
+- Korea (Naktong River, Missions 2 and 3): a Combat Patrols mission with all three patrols, and a night defensive
+  mission against the NKPA offensive (MLR, Staging Area on the field, PC markers placed by row per the Attack Timing
+  Table, Final Protective Fire and Final Protective Lines, Foxholes, pyrotechnic signals), both played at the table
+  to the end.
 - One code base: the same `fof.py` is the file used in play, so every fix found at the table lands here.
   `CHANGELOG.md` lists the changes.
 - Vehicles and AT combat (chapter 10) cover the WWII rows of the Vehicle and AT Weapons chart as used in Normandy
-  Missions 6 and 7, plus the Korea rows used in Naktong Mission 1 (T-34/85, SU-76M, M26, Quad .50, 57mm and 75mm RCL). Not implemented: helicopters/air assault, urban combat (13.0), Final Protective Fire and Final Protective Lines, the setup of defensive missions (MLR, PC placement by row).
+  Missions 6 and 7, plus the Korea rows used in Naktong Mission 1 (T-34/85, SU-76M, M26, Quad .50, 57mm and 75mm RCL). Not implemented: helicopters/air assault, urban combat (13.0).
   Other campaigns need their own setup data and may need code for their special rules.
 - Where the rules are unclear the tool uses a documented reading. `fof.py options` lists these, and output marks
   them as `[open Uxx]`. You can switch them in the setup's `options`.

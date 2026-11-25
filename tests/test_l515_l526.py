@@ -1,4 +1,4 @@
-"""L514-L526 (05.11.2026): tool gaps from the aborted Naktong run 1 and the BGG research of 05.11.2026."""
+"""L514-L526 (05.11.2026): tool gaps from the aborted Naktong run 1 and the rules research of 05.11.2026."""
 
 import pytest
 
@@ -14,7 +14,7 @@ def quiet(monkeypatch, tmp_path):
     monkeypatch.setattr(briefing, "print_board", lambda prot, s: None)
 
 
-# ---- L515 Pinned/LAT enemy Fall Back without a card: redraw (Stead BGG 3514510), not No Action
+# ---- L515 Pinned/LAT enemy Fall Back without a card: redraw (rules forum), not No Action
 def test_restricted_fall_back_says_redraw(board):
     """L552 (review T3): behaviour: no card without VOF towards the enemy edge: redraw, the team stays."""
     from fof import combat, enemy, rules
@@ -218,7 +218,7 @@ def test_max_los_no_pdf_uses_trigger_view():
     assert place(False) == ["31"] and place(True) == ["21"]
 
 
-# ---- L526 jeep radio usable on the same card as the jeep (Stead BGG 3747382)
+# ---- L526 jeep radio usable on the same card as the jeep (rules forum)
 def test_jeep_radio_on_same_card():
     from fof import comms
 

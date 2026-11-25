@@ -36,7 +36,7 @@ def series_rules(s):
 
 
 def under_fire(s, e):
-    """[PLAYER AID Key 'Under Fire'] a VOF on the card without unactivated Mines and Pending (BGG E35); a mine hit counts
+    """[PLAYER AID Key 'Under Fire'] a VOF on the card without unactivated Mines and Pending (E35); a mine hit counts
     as an active VOF. a Grenade VOF marker on the unit (7.10, placed on the target, 6.2.1c) is an active VOF too."""
     return (
         fire.vof_against(s, e["card"], "Enemy", ignore_mines=True) is not None
@@ -68,13 +68,26 @@ def leave_structure(e):
         e.pop(k, None)
 
 
-def move_enemy(s, n, target, prot, *, cover=True, exposed=True, how="moves", rule="8.6.1C"):
+def pick_cover(best, pick):
+    """L638: the tie between equally good cover markers is decided by R# at the table; --cover=<id> names the
+    marker drawn and puts it first. Only a marker of the tie (same best value) can be picked [8.6.1E p.66]."""
+    if not pick or not best:
+        return best
+    tied = [c for c in best if c["value"] == best[0]["value"]]
+    hit = [c for c in tied if c["id"].upper() == str(pick).upper()]
+    if not hit:
+        raise rules.Violation(f"--cover={pick}: only one of the tied cover markers {', '.join(c['id'] for c in tied)}")
+    return hit + [c for c in best if c is not hit[0]]
+
+
+def move_enemy(s, n, target, prot, *, cover=True, exposed=True, how="moves", rule="8.6.1C", pick=None):
     """The one path for an enemy unit changing its card ( -M23, M26): ammo above capacity
     stays behind [RULE 8.11 p.68], a Grenade marker expires [RULE 7.10.4], Deep Bunker left, the highest free
     cover marker on the target card [RULE 8.6.1E p.66], Exposed [RULE 8.6.1C p.66] unless moving between fixed cover of
     adjacent cards [RULE 5.1.2 p.32], fire after the move [RULE 6.1.2] and the mine check of the target card [7.9.1,
     Normandy rules only, as before]. cover=False keeps the unit in the open (correction command, move towards a
-    Casualty); exposed=False after a successful infiltration. Returns the cover marker entered or None."""
+    Casualty); exposed=False after a successful infiltration. pick=<cover id> resolves a tie between equal cover
+    markers by the R# drawn at the table (L638). Returns the cover marker entered or None."""
     e = s["units"][n]
     origin = e["card"]
     combat.ammo_surplus(s, n, e, origin, prot)  # [RULE 8.11 p.68]
@@ -84,7 +97,7 @@ def move_enemy(s, n, target, prot, *, cover=True, exposed=True, how="moves", rul
     leave_structure(e)  # cover ids are per card: the marker stays behind
     chosen, best = None, []
     if cover:
-        best = best_free_cover(s, target, state.steps(e))  # a full Bunker/Foxholes is no choice
+        best = pick_cover(best_free_cover(s, target, state.steps(e)), pick)  # a full Bunker/Foxholes is no choice
         if best:
             chosen = best[0]
             e["area"] = chosen["id"]
@@ -786,7 +799,7 @@ def _enemy_call_for_fire(s, ctx):
             f"{ctx.n}: Pending Fire Mission ({ctx.e.get('fm_value', -3):+d}) on {target}, enemy Target marker moved there; becomes active in 3.7.1; {ctx.e['missions']} mission(s) left [8.10 p.68, 3.7.1]"
         )
     else:
-        ctx.prot.append(f"{ctx.n}: Call for Fire failed, no mission used up (BGG E19)")
+        ctx.prot.append(f"{ctx.n}: Call for Fire failed, no mission used up (E19)")
 
 
 def _is_call_for_fire(s, ctx):
@@ -810,7 +823,7 @@ def _enemy_advance(s, ctx):
     target = geometry.card_at(s, c["row"] - 1, c["column"])
     if c["row"] == geometry.first_card_row(s):
         if s.get("enemy_tactic") == "Overrun":
-            remove_enemy(s, ctx.n, ctx.prot, reason="Overrun: Advance from row 1 leaves the board")
+            remove_enemy(s, ctx.n, ctx.prot, reason="Overrun: Advance from row 1 leaves the board", moved=True)
             return
         target = ctx.o.get("--target")
         if (
@@ -823,6 +836,18 @@ def _enemy_advance(s, ctx):
                 + state.open_reading(s, "U24_assault_in_staging")
             )
         commands.diagonal_pdf_check(s, ctx.e, target)  # as every other enemy move
+    if not target and c.get("outside"):
+        # E162, L652 (rules forum): beyond a side boundary the way to the staging area is
+        # diagonal; the enemy moves diagonally towards the map, no extension and no removal
+        cols = [v["column"] for v in s["cards"].values() if not v.get("outside") and not v.get("staging")]
+        step = 1 if c["column"] < min(cols) else -1
+        target = geometry.card_at(s, c["row"] - 1, c["column"] + step)
+        if target:
+            commands.diagonal_pdf_check(s, ctx.e, target)
+            ctx.prot.append(
+                f"{ctx.n}: no card straight ahead beyond the side boundary, advances diagonally towards the staging "
+                "area (E162, no map extension) [8.4.5]"
+            )
     if not target:
         # no card straight ahead: name the missing card instead of closing the check silently
         missing = state.card_id(c["row"] - 1, c["column"])
@@ -832,7 +857,15 @@ def _enemy_advance(s, ctx):
             f"[8.4.5, 8.6.1]"
         )
     # [RULE 8.6.1E p.66] advancing enemies take the highest free cover marker on the target card
-    move_enemy(s, ctx.n, target, ctx.prot, how="advances straight ahead", rule="Offensive Hierarchy, 8.6.1C")
+    move_enemy(
+        s,
+        ctx.n,
+        target,
+        ctx.prot,
+        how="advances straight ahead",
+        rule="Offensive Hierarchy, 8.6.1C",
+        pick=ctx.o.get("--cover"),
+    )
 
 
 def _is_advance(s, ctx):
@@ -854,7 +887,7 @@ def _seek_cover_mine_check(s, ctx):
 def _enemy_seek_cover(s, ctx):
     """cmd_feindaktion: 'seek cover' in a or 'move into' in a"""
     card = state.card(s, ctx.e["card"])
-    best = best_free_cover(s, ctx.e["card"], state.steps(ctx.e))  # highest value with room
+    best = pick_cover(best_free_cover(s, ctx.e["card"], state.steps(ctx.e)), ctx.o.get("--cover"))
     if best and ctx.e.get("area", "open") == "open":
         grenades.grenade_expires(s, ctx.e, ctx.n, ctx.prot)  # [RULE 7.10.4] moving within the card
         ctx.e["area"] = best[0]["id"]
@@ -940,7 +973,7 @@ def _enemy_fall_back(s, ctx):
             )
         _carry_casualty(s, ctx, None)
         grenades.grenade_expires(s, ctx.e, ctx.n, ctx.prot)  # [RULE 7.10.4] leaving the map is a move as well
-        remove_enemy(s, ctx.n, ctx.prot, reason=f"Fall Back off-map ({off}) [8.6.3 priority 1, K26]")
+        remove_enemy(s, ctx.n, ctx.prot, reason=f"Fall Back off-map ({off}) [8.6.3 priority 1, K26]", moved=True)
     else:
         if off:
             raise rules.Violation(
@@ -966,7 +999,7 @@ def _enemy_fall_back(s, ctx):
         if not best and restricted_mover(ctx.e):
             raise rules.Violation(
                 f"Fall Back of {ctx.n}: no adjacent card towards the enemy edge without VOF (Pinned/Paralyzed/Litter, 4.2.5, E90): "
-                f"no movement possible: draw the activity R# again and book that result (L515, Stead BGG 3514510 "
+                f"no movement possible: draw the activity R# again and book that result (L515, rules forum "
                 f"'Redraw if a move isn't possible') [RULE 4.2.5 p.26, 8.6.1C p.66]"
             )
         if best and target not in best:
@@ -974,12 +1007,12 @@ def _enemy_fall_back(s, ctx):
                 f"Fall Back of {ctx.n}: by 8.6.3 to {', '.join(best)} (towards the enemy edge; first out of every US LOS, then highest cover value incl. free markers; tie: R#) [RULE 8.6.3 p.66]"
             )
         _carry_casualty(s, ctx, target)
-        move_enemy(s, ctx.n, target, ctx.prot, how="falls back", rule="8.6.3")
+        move_enemy(s, ctx.n, target, ctx.prot, how="falls back", rule="8.6.3", pick=ctx.o.get("--cover"))
 
 
 def fall_back_offmap(s, e):
     """[RULE 8.6.3] Priority 1 'Off-map if unit is at their edge of the map or beyond the Left or Right boundaries'.
-    K26 (BGG Shonai_Dweller 3458315, 3498658): off-map comes before extension cards; it is possible as soon as one of the
+    K26 (rules forum): off-map comes before extension cards; it is possible as soon as one of the
     three positions towards the enemy edge has no card (also diagonally, also beyond a side boundary).
     Returns the reason or None."""
     c = state.card(s, e["card"])
@@ -1408,8 +1441,9 @@ def _enemy_rally(s, ctx):
     if state.pinned(ctx.e):
         if ctx.under_vof and ctx.o.get("--success") not in ("yes", "no"):
             cards, level = comms.enemy_rally_cards(ctx.e)
+            lead = leader_cards(s, ctx.e)  # L649 [8.9]
             raise rules.Violation(
-                f"Rally under VOF: {cards} cards (base 2, experience {level}), word 'Rally'; --success=yes|no [6.5.1]"
+                f"Rally under VOF: {cards + lead} cards (base 2, experience {level}{', Leader +1' if lead else ''}), word 'Rally'; --success=yes|no [6.5.1]"
             )
         if not ctx.under_vof or ctx.o["--success"] == "yes":
             ctx.e["status"].remove(rules.PINNED)
@@ -1433,8 +1467,9 @@ def _enemy_rally(s, ctx):
         )
         if ctx.under_vof and ctx.o.get("--success") not in ("yes", "no"):
             cards, level = comms.enemy_rally_cards(ctx.e)
+            lead = leader_cards(s, ctx.e)
             raise rules.Violation(
-                f"LAT Rally under VOF: {cards} cards (base 2, experience {level}), word 'Rally'; --success=yes|no [6.5.1]"
+                f"LAT Rally under VOF: {cards + lead} cards (base 2, experience {level}{', Leader +1' if lead else ''}), word 'Rally'; --success=yes|no [6.5.1]"
             )
         if nearest and (not ctx.under_vof or ctx.o["--success"] == "yes"):
             ctx.e["type"] = nearest
@@ -1487,7 +1522,7 @@ def _diagonal_free(s, e, target):
 
 
 def closest_opponent_cards(s, e):
-    """[Enemy Activity Chart 'Infiltrate towards closest opposing unit'; Shonai_Dweller BGG 3575248 '"Closest" means
+    """[Enemy Activity Chart 'Infiltrate towards closest opposing unit'; rules forum '"Closest" means
     closest ... equally distant you have to randomize', UrineJoeGarin 3488797 'draw a R#']: nearest opponent-occupied cards
     and, per card, the adjacent cards that bring the unit closer."""
     opp = state.opponent_of_side(e["side"])
@@ -1525,7 +1560,7 @@ def _enemy_infiltrate(s, ctx):
             "Infiltrate towards closest opposing unit: closest opponent card(s) "
             + "; ".join(f"{i + 1}. {x}" for i, x in enumerate(lines))
             + (f" - choose by R# column {len(cands)}" if len(cands) > 1 else "")
-            + "; then the step card (R# if several); give --target=<card> [Chart, BGG 3575248, 3488797, L168]"
+            + "; then the step card (R# if several); give --target=<card> [Chart, rules forum, L168]"
         )
     if not geometry.adjacent(s, ctx.e["card"], target):
         raise rules.Violation(f"{target} is not adjacent to {ctx.e['card']} [RULE 5.1.2 p.31]")
@@ -1552,7 +1587,16 @@ def _enemy_infiltrate(s, ctx):
     state.card(s, target)
     commands.diagonal_pdf_check(s, ctx.e, target)
     # the Grenade marker now expires here as well (move_enemy)
-    move_enemy(s, ctx.n, target, ctx.prot, exposed=ctx.o["--success"] == "no", how="infiltrates", rule="8.6, 5.1.4")
+    move_enemy(
+        s,
+        ctx.n,
+        target,
+        ctx.prot,
+        exposed=ctx.o["--success"] == "no",
+        how="infiltrates",
+        rule="8.6, 5.1.4",
+        pick=ctx.o.get("--cover"),
+    )
 
 
 def _is_infiltrate(s, ctx):
@@ -1656,7 +1700,7 @@ def cmd_enemy_action(s, args):
     briefing.print_board(prot, s)
 
 
-def remove_enemy(s, n, prot, reason="", pc=False):
+def remove_enemy(s, n, prot, reason="", pc=False, moved=False):
     """Enemy counter off the board, back to the pool [8.3] (Fall Back off the map edge, Sniper/Spotter removal, PC
     return). Not routed through combat.remove_from_play: the counter returns to the counter mix at once, so it is
     not listed as Removed from Play; package and ammo marker are handled here."""
@@ -1672,16 +1716,25 @@ def remove_enemy(s, n, prot, reason="", pc=False):
     del s["units"][n]
     state.forget_pending(s, n)
     prot.append(f"{n} off the board ({reason}), counter back to the pool [8.3]")
+    if moved:  # L644 [6.3.4]: the last Point Blank target moved off the map, the fire cannot follow
+        for m, f in s["units"].items():
+            if f["side"] != "Enemy" and f.get("card") == card_id and f.get("target") == card_id:
+                if not state.valid_target(s, card_id, f["side"]):
+                    fire.cease_fire(f)
+                    prot.append(
+                        f"{m}: last Point Blank target left {card_id}, cannot follow: Cease Fire, opens fire anew per 6.1.1 [6.3.4, 6.3.3]"
+                    )
+        fire.open_fire(s, prot)
 
 
 def ammo_lost(e, name, prot):
     """(the player 09.10.2026): remove the ammo marker of a counter removed from the board; 5.1.6E only drops Assets and
-    Casualties, enemy ammo is not captured (BGG 3498471)."""
+    Casualties, enemy ammo is not captured (rules forum)."""
     m = e.get("ammo")
     if m and m.get("points"):
         prot.append(
             f"Remove ammo marker of {name} ({m['points']} {m.get('type', '')}) from {e.get('card')}: ammo lost, "
-            f"no capture [5.1.6E, BGG 3498471]"
+            f"no capture [5.1.6E, rules forum]"
         )
 
 

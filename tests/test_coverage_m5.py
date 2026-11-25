@@ -191,7 +191,7 @@ def test_ncm_groups_card_by_card_numbered(board, capsys):
 
 
 def test_hill_dark_edges_supersede_white_edges(board):
-    """[RULE 5.2.2A p.35, BGG 3478872] L157: terrain on a Hill card always has dark edges."""
+    """[RULE 5.2.2A p.35, rules forum] L157: terrain on a Hill card always has dark edges."""
     from fof import setup
 
     board["terrain_catalog"] = {"Hedgerow/Bocage": {"cc": 2, "cc2": 1, "cover_max": 2, "cover_draw": 4, "edges": None}}
@@ -208,3 +208,74 @@ def test_skill_markers_two_sided_counter_mix():
     assert not campaign.skill_markers_fit(m, ["Auto Grenade", "Auto Grenade", "Auto Infiltrate", "Auto Infiltrate"])
     assert campaign.skill_markers_fit(m, ["General Initiative"] * 3 + ["Extra Draw"])
     assert not campaign.skill_markers_fit(m, ["General Initiative"] * 3 + ["Extra Draw"] * 2)
+
+
+def test_l643_concentrate_fire_refuses_another_target_card(board, quiet):
+    """L643: --target names a card the unit does not fire at; refused instead of silently using its real target."""
+    board.update(turn=2, active_hq="1st PLT HQ")
+    board["commands"]["1st PLT HQ"] = {"available": 6, "saved": 0, "activated": True, "done": False}
+    board["units"]["1st PLT HQ"] = unit("21", vof=None, type="HQ", level="PLT", platoon="1", steps=1)
+    board["units"]["1/1"] = unit("21", vof="S", platoon="1", target="22")
+    board["units"]["Enemy 1"] = unit("22", side="Enemy")
+    with pytest.raises(rules.Violation, match="fires at 22, not 12"):
+        commands.cmd_order(board, ["1st PLT HQ", "1/1", "4.2.4b", "--target=12", "--success=no"])
+
+
+def test_l645_conversion_changes_range_and_fire(board, quiet):
+    """L645 [6.1.1]: Fire Team to Assault Team (range P) ceases fire on the adjacent card; back to Fire Team it opens fire."""
+    board.update(turn=2, active_hq="1st PLT HQ")
+    board["commands"]["1st PLT HQ"] = {"available": 6, "saved": 0, "activated": True, "done": False}
+    board["units"]["1st PLT HQ"] = unit("21", vof=None, type="HQ", level="PLT", platoon="1", steps=1)
+    board["units"]["FT 21"] = unit("21", vof="S", rng="C", type="Fire Team", platoon="1", steps=1, target="22")
+    board["units"]["Enemy 1"] = unit("22", side="Enemy", spotted=True)
+    commands.cmd_order(board, ["1st PLT HQ", "FT 21", "4.2.3d", "--success=yes"])
+    assert board["units"]["FT 21"]["target"] is None
+    board["impulse_actions"] = {}
+    commands.cmd_order(board, ["1st PLT HQ", "FT 21", "4.2.3e"])
+    assert board["units"]["FT 21"]["target"] == "22"
+
+
+def test_l647_detached_team_opens_fire(board, quiet):
+    """L647 [6.1.1]: a detached Assault Team opens fire on a Spotted enemy on its own card (Point Blank)."""
+    board.update(turn=2, active_hq="1st PLT HQ")
+    board["commands"]["1st PLT HQ"] = {"available": 6, "saved": 0, "activated": True, "done": False}
+    board["units"]["1st PLT HQ"] = unit("21", vof=None, type="HQ", level="PLT", platoon="1", steps=1)
+    board["units"]["1/1"] = unit("21", type="Squad", platoon="1", steps=3, target="21")
+    board["units"]["Enemy 1"] = unit("21", side="Enemy", spotted=True)
+    commands.cmd_order(board, ["1st PLT HQ", "1/1", "4.2.3g", "--what=AT"])
+    team = next(n for n, e in board["units"].items() if e["type"] == "Assault Team")
+    assert board["units"][team]["target"] == "21"
+
+
+def test_l648_out_of_ammo_mortar_section_fires_point_blank(board):
+    """L648 [7.18.2, 7.3.1]: a mortar section under an Out of Ammo marker fights with S VOF and may fire Point Blank."""
+    from fof import geometry
+
+    board["units"]["Mtr Sec"] = unit("21", vof="H", rng="C-L", type="Weapons Team", steps=2, mortar=True)
+    assert geometry.no_point_blank(board, board["units"]["Mtr Sec"])
+    board["units"]["Mtr Sec"]["out_of_ammo"] = True
+    assert not geometry.no_point_blank(board, board["units"]["Mtr Sec"])
+
+
+def test_l650_cease_fire_signal_ends_a_firing_fpl(board):
+    """L650 [7.2.4 p.52]: a Cease Fire signal ends a firing FPL and takes its marker; a gun still waiting keeps it."""
+    from fof import pyro
+
+    board["pyro_codes"] = {"RSC": "CF"}
+    board["units"]["1st PLT HQ"] = unit("21", vof=None, type="HQ", level="PLT", platoon="1", steps=1)
+    board["units"]["1/HMG"] = unit("21", vof="A", rng="V", type="Weapons Team", steps=1, target="22")
+    board["units"]["1/HMG"].update(fpl="right", fpl_firing=True)
+    board["units"]["2/HMG"] = unit("21", vof="A", rng="V", type="Weapons Team", steps=1, fpl="left")
+    pyro._pyro_signal(board, "RSC", "21", "1st PLT HQ", {}, [])
+    assert "fpl" not in board["units"]["1/HMG"] and "fpl_firing" not in board["units"]["1/HMG"]
+    assert board["units"]["2/HMG"]["fpl"] == "left"
+
+
+def test_l646_vof_marker_flip_or_swap():
+    """L646: Small Arms/All Pinned and Automatic Weapons/Heavy Weapons share one marker; the rest is a swap."""
+    from fof import state
+
+    assert state.vof_marker_flip("Small Arms +0", "All Pinned +2")
+    assert state.vof_marker_flip("Heavy Weapons -3", "Automatic Weapons -1")
+    assert not state.vof_marker_flip("Small Arms +0", "Automatic Weapons -1")
+    assert not state.vof_marker_flip("Incoming! -3", "Heavy Weapons -3")

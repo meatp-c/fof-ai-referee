@@ -2,7 +2,7 @@
 
 import copy
 
-from . import briefing, campaign, combat, commands, comms, enemy, fire, geometry, options, rules, state
+from . import briefing, campaign, combat, commands, comms, defense, enemy, fire, geometry, options, rules, state
 
 
 def r_matches(area, r):
@@ -191,7 +191,7 @@ def _friendly_checking_up(s, ev, o, prot, i):
         "ft_vof": "S",
         "radio": [],
         "until_turn": s["turn"] + 1,
-        "note": "Higher HQ Staff (Line, 4.1.1); no radio, activates the CO HQ only by Visual-Verbal (BGG 3549109, 3234087: 'BN HQ isn't equipped with a radio')",
+        "note": "Higher HQ Staff (Line, 4.1.1); no radio, activates the CO HQ only by Visual-Verbal (rules forum: 'BN HQ isn't equipped with a radio')",
     }
     s["commands"][name] = {"available": 0, "saved": 0, "activated": False, "done": False}
     prot.append(
@@ -330,6 +330,7 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i == "heat", _friendly_heat),
     (lambda i, ev: ev.get("supply"), _friendly_units_enter),
     (lambda i, ev: i == "ammo_resupply", _friendly_ammo_resupply),
+    (lambda i, ev: i == "flanks_open", lambda s, ev, o, prot, i: defense.flanks_open(s, prot)),
 )
 
 
@@ -436,6 +437,13 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
             continue
         # the one enemy move path (ammo surplus, Deep Bunker left, best free cover, Exposed, mine check)
         enemy.move_enemy(s, n, target, prot, how="falls straight back", rule="8.6.1C, Normandy M1 p.18")
+    if defense.defensive(s) and ev.get("mlr_advance"):
+        if o.get("--who"):
+            defense.fall_back_advance(s, o["--who"], o.get("--to"), prot)
+        else:
+            prot.append(
+                'Free Platoon Move over the MLR possible now (MLR one row forward): book the event with --who="<PLT HQ>" --to=<card> [Naktong M3]'
+            )
 
 
 def _enemy_shifting_lines(s, ev, o, prot, i, without_us):
@@ -458,8 +466,8 @@ def _counter_attack_cards(s, ga, us_cards):
 
     if ga.get("mode") == "naktong":
         # [Naktong CSR 5 p.13] PC A on all US-occupied cards that are a) adjacent to a card with a PC marker
-        # (BGG 3516351: any PC marker), b) adjacent to a card not occupied by US forces, or c) in the top row; all cards
-        # are determined first and get their marker at the same time (BGG 3542710)
+        # (rules forum: any PC marker), b) adjacent to a card not occupied by US forces, or c) in the top row; all cards
+        # are determined first and get their marker at the same time (rules forum)
         occupied = {e["card"] for e in s["units"].values() if e["side"] == "US" and e.get("card")}
         top = state.top_row(s)
         cards = [

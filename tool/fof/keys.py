@@ -62,7 +62,12 @@ GAME = {
     "objective_rules": ("setup", "objective rules: secure, clear_pcs, clear_rows, ..."),
     "ap_neighbours": ("setup", "which objectives count as neighbours of an Assembly Point"),
     "loa": ("legacy", "line of advance row (old setup files)"),
-    "mlr_row": ("legacy", "main line of resistance row (old setup files)"),
+    "mlr_row": ("mission", "MLR between this row and the next (defensive missions, Combat Patrols); events move it"),
+    "attack_timing": ("setup", "Attack Timing Table: turn -> row -> PC letter (8.2.2, defense.place_scheduled_pcs)"),
+    "fpf_values": ("setup", "FPF value per fire asset (7.16.2D); uses the HE Fire Missions of that asset"),
+    "fpf": ("mission", "FPF markers per fire asset: card, state pending/firing (defense.fpf_*)"),
+    "fpl_markers": ("setup", "FPL control markers per direction left/right (7.2.4, counter mix)"),
+    "foxhole_setup": ("setup", "Foxholes of a defensive setup: rows, total, per_card, rule (objective foxholes)"),
     "card_layout": ("legacy", "card layout description (old setup files)"),
     "cards": ("mission", "terrain cards by id, see CARD"),
     "units": ("mission", "units on the board by name, see UNIT"),
@@ -235,6 +240,11 @@ GAME = {
 # ---------------------------------------------------------------- UNIT (s["units"][name])
 UNIT = {
     "side": ("setup", "US or Enemy"),
+    "fpl": (
+        "mission",
+        "FPL marker direction left/right (7.2.4); removed by Cease/Shift Fire, out of ammo or forced move",
+    ),
+    "fpl_firing": ("mission", "the FPL has been fired: Heavy Weapons VOF along the diagonal, 2 ammo per turn (7.2.4)"),
     "type": ("setup", "Squad, HQ, Staff, Weapons Team, Fire Team, LAT types, FO, Vehicle, ..."),
     "type_name": ("setup", "display type name of a LAT or enemy counter"),
     "level": ("setup", "HQ level: PLT, CO, BN"),
@@ -432,6 +442,12 @@ SUBKEYS = {
     "shooters": "at36 reaction_open: US units that may still react",
     "type_after": "at36 choice: kind of the draw queued after the choice (quick, action)",
     "g_cards": "at36 queue item: cards of the G! grenade attempt",
+    # defense.py
+    "state": "fpf: pending (ordered this turn) or firing",
+    "defend_secure": "objective_rules: secured cards behind the MLR needed (defensive mission)",
+    "def_secured": "xp_table: points per secured card at the end of a defensive mission",
+    "def_cleared_row12": "xp_table: points per cleared card on rows 1-2 (defensive mission)",
+    "mlr_advance": "event table entry: enemy Fall Back allows the free Platoon Move over the MLR",
     # patrol (campaign.py)
     "members": "patrol: member units",
     "route_index": "patrol: next route card",

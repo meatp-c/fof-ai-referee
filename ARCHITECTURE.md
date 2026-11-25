@@ -93,7 +93,7 @@ starts the next turn. Locks such as `contact.mine_lock` or `vehicles.lock` refus
 ## Conventions
 
 - **Rule citations.** Every refusal and every board line names its source: `[RULE 6.1.2 p.40]`, campaign rules
-  `[CSR 5 p.14]`, mission rules `[MSR 3]`, Q&A from BoardGameGeek `[BGG 3514510]`. The citation is the explanation.
+  `[CSR 5 p.14]`, mission rules `[MSR 3]`, designer rulings from the rules forum `[rules forum]`. The citation is the explanation.
 - **L numbers.** Comments such as `# L534` point to the numbered change log of the author's project (German, not
   part of the kit; the kit CHANGELOG lists the L ranges per release). Where a comment changes rule behaviour it
   also carries the rule citation; technical ones (argument checks, refactorings) do not need one.

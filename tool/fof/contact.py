@@ -139,7 +139,7 @@ def pc_draw_info(s, card_id):
         )
     if s["phase"] != "3.7.2":
         print(f"Note: PC resolution belongs in 3.7.2, currently {s['phase']}")
-    # E39 (the player 07.10.2026): reveal ?-markers only on cards with friendly units (8.2.4; developer AAR BGG 2585005)
+    # E39 (the player 07.10.2026): reveal ?-markers only on cards with friendly units (8.2.4; rules forum)
     if "?" in (c.get("pc"), c.get("pc2")) or any(
         "?" in (cc.get("pc"), cc.get("pc2")) for other_id, cc in s["cards"].items() if state.units_on(s, other_id, "US")
     ):
@@ -662,7 +662,7 @@ def building_table_ref(s, place):
 
 def building_cover(s, place, r8, value_opt):
     """[CSR 8 p.15 Normandy, CSR 6 p.14 Naktong] Package in cover on Village/Farm/Cemetery/Church: R# on the building table; if the
-    building value is equal to or better than the package cover, the unit goes inside; a worse result stays behind as a marker (BGG E21)."""
+    building value is equal to or better than the package cover, the unit goes inside; a worse result stays behind as a marker (E21)."""
     tab = s.get("building_table", {}).get(state.card(s, place).get("building_table"), {})
     col, ref = building_table_ref(s, place)
     r8 = rules.int_value(r8, f"--building (R# column {col})")
@@ -696,7 +696,7 @@ def _building_table_cover(s, u, place, pk, o, building_list, cover_type, cover_v
     building_type, building_value, upper_ = building_cover(s, place, building_list.pop(0), o.get("--building-value"))
     no_fire = u.get("mortar") and pk.get("place_vof", True) and building_type in MORTAR_NO_FIRE_COVER
     if building_value >= cover_value and no_fire:
-        # E87/ [8.4.3 p.63, 7.3.1 p.52, BGG 3782765]: the package must be able to Open Fire on the trigger;
+        # E87/ [8.4.3 p.63, 7.3.1 p.52, rules forum]: the package must be able to Open Fire on the trigger;
         # a mortar may not fire from building cover, so it keeps the cover of the package list
         prot.append(
             f"Building table gives {building_type} (+{building_value}), but a mortar may not fire from it (7.3.1): stays in {u['cover']} (8.4.3, E87)"
@@ -716,7 +716,7 @@ def _building_table_cover(s, u, place, pk, o, building_list, cover_type, cover_v
     else:
         gid = commands.new_cover_marker(s, place, building_type, building_value)
         prot.append(
-            f"Building {building_type} (+{building_value}) worse than {u['cover']}: marker {gid} stays on {place} (BGG E21)"
+            f"Building {building_type} (+{building_value}) worse than {u['cover']}: marker {gid} stays on {place} (E21)"
         )
     return cover_type, cover_value
 
@@ -822,7 +822,7 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
         e["ammo"]["points"] = e["ammo"]["start"] = _pm
     if e.get("spotter") or u.get("type") == "Spotter":
         e["spotter"] = True
-        e["missions"] = (var or {}).get("missions", 2) - 1  # [BGG E19] the automatic first mission counts
+        e["missions"] = (var or {}).get("missions", 2) - 1  # [E19] the automatic first mission counts
         e["card_sequence"] = (var or {}).get("card_sequence", 3)
         e["fm_value"] = (var or {}).get("value", -3)
         s.setdefault("enemy_target", {})[t] = card_id
@@ -852,7 +852,7 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
             prot.append(f"Infiltrate Attempt failed: without cover and Exposed [{ref}]")
     if u.get("exposed"):
         commands.mark(e, rules.EXPOSED)
-        prot.append(f"{t}: Exposed, without cover [Normandy M3 p.27 'Squad marked Exposed out of cover']")
+        prot.append(f"{t}: Exposed, without cover [8.3, mission package table 'out of cover, marked Exposed']")
     return e
 
 
@@ -1054,10 +1054,15 @@ def _place_in_direction(s, u, card_id, dir_name, hi, pk):
         if place_id is None:
             # extension only if a new card there could have LOS: chain so far in LOS and
             # (reading a: always, Hill possible) or (reading b: the last card lets LOS pass through it) [8.4.5, U19]
-            if los_ok and (
-                d == 1
-                or state.option(s, "U19_extend_to_range")
-                or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False
+            # L639: at Limited Visibility a new, unlit card beyond 1 card is never in LOS [5.4, 8.4.5]
+            if (
+                los_ok
+                and not (d > 1 and s.get("sight") == "limited")
+                and (
+                    d == 1
+                    or state.option(s, "U19_extend_to_range")
+                    or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False
+                )
             ):
                 missing = (trigger_card["row"] + dr * d, trigger_card["column"] + dc * d)
             break
@@ -1129,7 +1134,7 @@ def _package_extra(package, pk, units, o, prot):
         band = (opt_units or opt_markers)[0]["optional_r"]
         if extra_choice not in ("yes", "no"):
             raise rules.Violation(
-                f"Package {package}: extra {extra} on R# {band} (random number column {band.rsplit('/', 1)[-1] if '/' in band else 2}, BGG B4): --extra=yes|no"
+                f"Package {package}: extra {extra} on R# {band} (random number column {band.rsplit('/', 1)[-1] if '/' in band else 2}, B4): --extra=yes|no"
             )
         if extra_choice == "no":
             units = [u for u in units if not u.get("optional_r")]
@@ -1156,7 +1161,7 @@ def _package_r_placement(package, pk, units, o, prot):
     for u in units:
         if u.get("place") == "r":
             u["place"] = mode
-    prot.append(f"R# {r}: placement {mode} [Normandy M1 p.19]")
+    prot.append(f"R# {r}: placement {mode} [8.3, mission package table]")
 
 
 def package_for_pc(pk, letter):
@@ -1221,10 +1226,10 @@ def package_variant(s, package, pk, o, units, prot):
                     f"Package {package}: draw an Action card, {hint} (mission table); --variant=<{'|'.join(names)}>"
                 )
             raise rules.Violation(
-                f"Package {package}: draw a card, 1 = {names[0]}, 2 = {names[1]} (BGG B4); --variant=<{'|'.join(names)}>"
+                f"Package {package}: draw a card, 1 = {names[0]}, 2 = {names[1]} (B4); --variant=<{'|'.join(names)}>"
             )
         var = pk["variants"][variant]
-        prot.append(f"Variant {variant} (Incoming {var['value']:+d}) [Normandy M1 p.19]")
+        prot.append(f"Variant {variant} (Incoming {var['value']:+d}) [8.3, mission package table]")
         # (E60): count spotter counters per firing agency (Arty Spotter / Mortar Spotter)
         if "Arty Spotter" in s.get("countermix", {}):  # only if the game keeps separate spotter counters (M4+)
             units = [

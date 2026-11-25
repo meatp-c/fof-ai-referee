@@ -305,7 +305,8 @@ def marker_changes(old, new):
             elif x is None:
                 lines.append(f"{k}: VOF marker{where} {name(y)}" + (" [6.2.1b]" if where else ""))
             else:
-                lines.append(f"{k}: VOF marker{where} {name(x)} becomes {name(y)}{rule}")
+                how = "flip the marker" if vof_marker_flip(name(x), name(y)) else "swap the marker"
+                lines.append(f"{k}: VOF marker{where} {name(x)} becomes {name(y)} ({how}){rule}")
         if ca != cb:
             lines.append(f"{k}: {'place' if cb else 'remove'} the Crossfire marker [6.2.4]")
     ua_, ub_ = underlying_vof(old), underlying_vof(new)
@@ -592,3 +593,14 @@ def us_front(s: GameState) -> int:
 
 def top_row(s: GameState) -> int:
     return max(c["row"] for c in s["cards"].values() if not c.get("outside"))
+
+
+VOF_MARKER_SIDES = (("Small Arms", "All Pinned"), ("Automatic Weapons", "Heavy Weapons"))
+
+
+def vof_marker_flip(x, y):
+    """L646: the printed VOF markers are double-sided (counter photo): Small Arms/All Pinned and Automatic
+    Weapons/Heavy Weapons; any other change needs another marker."""
+    return any(
+        (x.startswith(a) and y.startswith(b)) or (x.startswith(b) and y.startswith(a)) for a, b in VOF_MARKER_SIDES
+    )

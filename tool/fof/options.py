@@ -42,6 +42,7 @@ KNOWN_OPTIONS = frozenset(
         "--burst",
         "--cc",
         "--cc2",
+        "--cover",  # L638: enemy cover tie by R#
         "--cover_draw",
         "--cover_max",
         "--unit",
@@ -76,6 +77,8 @@ KNOWN_OPTIONS = frozenset(
         "--platoon",
         "--place",
         "--pyro",
+        "--fpl",
+        "--fpf",
         "--origin",
         "--r",
         "--edges",

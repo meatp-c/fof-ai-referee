@@ -102,7 +102,7 @@ def _rows_for(s, e, c, base):
         if st > 3:
             rows.append((f"Stacking {st} steps under cover", -(st - 3)))
     sk = geometry.visibility_on_card(s, e["card"])
-    if sk and type_ not in ("Incoming", "AirStrike", "G", "Mines"):
+    if sk and type_ not in ("Incoming", "AirStrike", "G", "Mines", "FPL"):  # FPL: 7.2.4 no Limited Visibility modifiers
         il = geometry.illumination_value(s, e["card"])
         rows.append(
             ("Visibility (ch. 9)" + (f", illumination {il:+d} included" if il is not None else ""), sk)
@@ -285,10 +285,10 @@ def drop_assets(s, e, name, prot, as_casualty=False, successor=None):
         e["carries_casualties"] = 0
     if e.get("lines"):
         c["line_assets"] = c.get("line_assets", 0) + e["lines"]
-        prot.append(f"{name}: {e['lines']} Phone Line(s) remain as an asset on {e['card']} (BGG D3)")
+        prot.append(f"{name}: {e['lines']} Phone Line(s) remain as an asset on {e['card']} (D3)")
         e["lines"] = 0
     if e.get("carries_ammo"):
-        prot.append(f"{name}: carried ammo is lost (BGG C6)")
+        prot.append(f"{name}: carried ammo is lost (C6)")
         e.pop("carries_ammo")
     if e.get("assets"):  # [RULE 5.1.6E p.33, 6.4.3 p.47] assets drop onto the card
         c.setdefault("assets_ground", []).extend(e["assets"])
@@ -502,7 +502,7 @@ def last_step_conversion(s, name, prot, pin=True):
         s,
         name,
         prot,
-        f"no 1-step side, last step becomes a generic {lat2} ({new2}); can be reconstituted from 2-3 teams [6.4.3 p.47, FM1 p.31]",
+        f"no 1-step side, last step becomes a generic {lat2} ({new2}){', Pinned' if rules.PINNED in s['units'][new2]['status'] else ''}; can be reconstituted from 2-3 teams [6.4.3 p.47, FM1 p.31]",
         successor=new2,
     )
     return True
@@ -752,8 +752,8 @@ def out_of_ammo(s, n, e, prot):
     e.pop("ammo_empty", None)
     m = ammo(e)
     if e["side"] == "Enemy" and e.get("vehicle"):
-        # (Stead BGG 3579993): 'An out of ammo tank is immediately removed from play'
-        enemy.remove_enemy(s, n, prot, reason="out of ammo, the tank leaves (BGG 3579993)")
+        # (rules forum): 'An out of ammo tank is immediately removed from play'
+        enemy.remove_enemy(s, n, prot, reason="out of ammo, the tank leaves (rules forum)")
         return
     if m and m["type"] == "RKT" and e.get("grenade_ranged") and e.get("vof_rating") == "S":
         e["grenade_ranged"] = False
@@ -945,7 +945,17 @@ def ammo_3_7_4(s, prot):
                 continue  # rockets only for Grenade Attacks (7.18.1D), S fire without ammo
             if e.get("type") == "AT Gun" and e.get("vof_rating") == "S":
                 continue  # [Normandy CSR 7 p.15] PAK40/75mm IG: Small Arms VOF 'for which ammo is not tracked'
-            ammo_use(s, n, e, 1, "VOF this turn", prot)
+            ammo_use(
+                s,
+                n,
+                e,
+                2 if e.get("fpl_firing") else 1,
+                "FPL this turn" if e.get("fpl_firing") else "VOF this turn",
+                prot,
+            )
+            if e.get("out_of_ammo") and e.pop("fpl", None):
+                e.pop("fpl_firing", None)
+                prot.append(f"{n}: FPL ends (out of ammo), remove the FPL marker [7.2.4 p.52]")
 
 
 PRISONER_TYPES = ("Paralyzed Team", "Litter Team")

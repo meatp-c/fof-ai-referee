@@ -104,7 +104,7 @@ def test_base_type_card_without_terrain():
 
 
 def test_stacking_16_steps_ignores_vehicle_crews(board, monkeypatch):
-    """L193 [RULE 5.1.5 p.32, BGG 1881833]: 16 steps of infantry and 4 vehicles per card; Sherman crews are no infantry
+    """L193 [RULE 5.1.5 p.32, rules forum]: 16 steps of infantry and 4 vehicles per card; Sherman crews are no infantry
     steps, so a 3-step squad may still join 13 infantry steps and two tanks."""
     from fof import briefing, commands, state
 

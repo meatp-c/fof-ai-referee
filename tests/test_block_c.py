@@ -203,6 +203,21 @@ def test_retreat_leaves_the_grenade_marker_with_the_stack(board, monkeypatch):
     assert s["units"]["FT"]["grenade"] == [-4]
 
 
+def test_l642_retreat_may_end_under_a_cover_marker(board, monkeypatch):
+    """L642: 3.5.2 names no area; a mission rule (all units under cover) passes --area."""
+    from fof import briefing, phase, state
+
+    monkeypatch.setattr(state, "save_state", lambda s, text, rule=None: s["protocol"].append({"text": text}))
+    monkeypatch.setattr(briefing, "print_board", lambda prot, s: None)
+    s = board
+    s.update(phase="3.5.2", mission="x")
+    s["cards"]["12"]["cover"] = [{"id": "C1", "type": "Light Building", "value": -1}]
+    s["units"]["E1"] = unit("33", side="Enemy", target="22")
+    s["units"]["PT"] = unit("22", type="Paralyzed Team", steps=1, vof=None)
+    phase.cmd_retreat(s, ["PT", "12", "--area=C1"])
+    assert s["units"]["PT"]["card"] == "12" and s["units"]["PT"]["area"] == "C1"
+
+
 def test_retreat_updates_the_activity_level(board, monkeypatch):
     """L579: the retreating team was the only target of a VOF; with it gone the level drops and is announced."""
     from fof import briefing, fire, phase, state

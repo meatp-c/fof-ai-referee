@@ -87,7 +87,7 @@ def effective_fire_target(s, n):
 
 def grazing(e):
     """[RULE 7.2.2 p.51] Grazing Fire: tripod-mounted MG firing at range (not Point Blank) on its Good Order side,
-    not Pinned (BGG 3498699: the Pinned VOF has no Grazing Fire) and not Out of Ammo (7.18.2: VOF S)."""
+    not Pinned (rules forum: the Pinned VOF has no Grazing Fire) and not Out of Ammo (7.18.2: VOF S)."""
     return bool(
         e.get("tripod")
         and not state.fire_team_side(e)
@@ -103,7 +103,7 @@ def grazing_cards(s, n):
     """[RULE 7.2.2 p.51] 'it exerts its VOF into every card along its PDF up to its maximum range as long as all the cards
     are at the same elevation, or all uphill/all downhill ... and LOS exists.' Cards beyond the target included; a LOS block
     (Smoke/Incoming, 6.1.2 p.44, example 4 p.41) is the last card; friendly cards on the line are hit too (note 7.2.2).
-    No Grazing Fire at all when the elevation pattern breaks before the target (BGG 3535366, 3558804)."""
+    No Grazing Fire at all when the elevation pattern breaks before the target (rules forum)."""
     e = s["units"][n]
     if not grazing(e) or e["card"] not in s["cards"] or e["target"] not in s["cards"]:
         return []
@@ -135,6 +135,7 @@ def grazing_cards(s, n):
             k,
             ha=geometry.height_bonus(s, e),
             hb=geometry.card_height_bonus(s, k, geometry.opponent_of(e)),
+            daylight=bool(e.get("fpl_firing")),  # [RULE 7.2.4 p.52] FPL: no Limited Visibility range restriction
         )
         if not ok:
             break
@@ -200,7 +201,7 @@ def vof_entries(s, card_id):
     out = []
     for n, e in firing_at(s, card_id, keep=lambda e: not e.get("pdf_only")):
         pb = e["card"] == card_id
-        type_ = "Pinned" if state.pinned(e) else current_vof_rating(e, pb)
+        type_ = "Pinned" if state.pinned(e) else "FPL" if e.get("fpl_firing") else current_vof_rating(e, pb)
         out.append(
             (type_, rules.VOF_VALUE.get(type_, 0), n, state.opponent_of_side(e["side"]) if pb else None, e["card"])
         )
@@ -212,7 +213,7 @@ def vof_entries(s, card_id):
 
 def vof_against(s, card_id, side, ignore_mines=False):
     """Best (lowest) VOF that hits units of the side on card_id: (type, value, [sources]) or None.
-    ohne_minen: Mines! markers count as VOF markers (Pinned Recovery, Rally, Infiltration, activity; BGG E35), but only hit
+    ohne_minen: Mines! markers count as VOF markers (Pinned Recovery, Rally, Infiltration, activity; E35), but only hit
     the units that failed the mine check [RULE 6.3.6 p.45, 7.9.1 p.54]."""
     tr = [x for x in vof_entries(s, card_id) if x[3] in (None, side) and not (ignore_mines and x[0] == "Mines")]
     if not tr:
@@ -318,8 +319,8 @@ def fire_candidates(s, n):
     """Cards with a valid target that unit n could open fire on from where it stands [6.1.1]."""
     e = s["units"][n]
     candidate = []
-    if fire_position_forbidden(s, e):
-        return candidate
+    if fire_position_forbidden(s, e) or e.get("fpl"):
+        return candidate  # [RULE 7.2.4 p.52] an FPL gun does not react to enemies in LOS or on its card
     arc = geometry.arc_direction(s, e)
     for card_id in s["cards"]:
         if card_id == e["card"]:
@@ -550,6 +551,8 @@ def reconcile_concentrated(s):
 def set_target(e, card_id):
     """a firing unit changes its target by itself (fire follows 6.3.4, Point Blank shift 6.1.2): the
     working fields that belong to the old target go, as in cease_fire, then the new target is set."""
+    if e.get("fpl_firing"):
+        return  # [RULE 7.2.4 p.52] the FPL keeps its line until out of ammo, Cease Fire or Shift Fire
     for k in ("concentrated", "_smoke_target", "_vof_blocked", "_range_vof", "target_open"):
         e.pop(k, None)
     e["target"] = card_id

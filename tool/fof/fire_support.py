@@ -340,8 +340,8 @@ def _cff_illumination(s, ctx, target_card, place):
         + f"; Fire Missions: {s['fire_missions']}; removed in Clean Up [RULE 7.16.2E p.58, 9.2 p.70]"
     )
     if place == target_card:
-        # [RULE 7.16.5 p.59 "after a successful Fire Mission"; BGG Shonai_Dweller 3520262: Illumination also moves the Target marker]
-        move_target_marker(s, ctx, place, " [RULE 7.16.5 p.59, BGG 3520262]")
+        # [RULE 7.16.5 p.59 "after a successful Fire Mission"; rules forum: Illumination also moves the Target marker]
+        move_target_marker(s, ctx, place, " [RULE 7.16.5 p.59, rules forum]")
     fire.open_fire(s, ctx.prot)
 
 
@@ -382,9 +382,7 @@ def _cff_pending(s, ctx, target_card, place):
             s, ctx, place, "; later calls of this firing unit on this card +1 card [RULE 7.16.5 p.59, FM1 p.42]"
         )
     else:
-        ctx.prot.append(
-            "Short: no successful Call for Fire, no Target marker placed or moved (K54, BGG 3457123, 3484755)"
-        )
+        ctx.prot.append("Short: no successful Call for Fire, no Target marker placed or moved (K54, rules forum)")
 
 
 def _cff_pending_legacy(s, ctx, place):

@@ -65,7 +65,7 @@ COMMANDS = [
     (
         "objective",
         "setup.cmd_objective",
-        "objective primary|secondary|ap|ccp|cop <card> | objective route <1-4> <card> | objective concentration <card> <fire asset> | objective phaseline <n> <row> | objective fortify <card> foxholes|deepbunker",
+        "objective primary|secondary|ap|ccp|cop <card> | objective route <1-4> <card> | objective concentration <card> <fire asset> | objective phaseline <n> <row> | objective fortify <card> foxholes|deepbunker | objective fpf <card> <fire asset> | objective foxholes <card> <n>",
         "Tactical Controls (2.4.1)",
     ),
     (
@@ -226,7 +226,12 @@ COMMANDS = [
         "radio | radio check <hq> [<unit>] | radio damage <card> <device> intact|destroyed",
         "communication overview and checks (4.3, 4.3.5)",
     ),
-    ("line", "comms.cmd_line", "line <card> ok|cut | line lay <card> <unit>", "phone lines (4.3.4)"),
+    (
+        "line",
+        "comms.cmd_line",
+        "line <card> ok|cut | line lay <card> <unit> | line lay <card> (defensive setup)",
+        "phone lines (4.3.4)",
+    ),
     ("runner", "comms.cmd_runner", "runner", "runner overview (4.3.2); orders 4.2.1f/g/h"),
     (
         "drop",

@@ -148,15 +148,18 @@ class LosResult(NamedTuple):
     text: str
 
 
-def los_detail(s, a, b, radio=False, staging_frei=False, ha=0, hb=0):
+def los_detail(s, a, b, radio=False, staging_frei=False, ha=0, hb=0, daylight=False):
     """5.2.1/5.2.2/5.4: geometry, range, edge, Incoming/Smoke, elevation, staging. Returns a LosResult.
-    radio=True: LOS for SCR536 [RULE 4.3.5 p.29] 'as if Daylight, and ignoring smoke' (range always up to Very Long)."""
+    radio=True: LOS for SCR536 [RULE 4.3.5 p.29] 'as if Daylight, and ignoring smoke' (range always up to Very Long).
+    daylight=True: no Limited Visibility range limit (FPL 7.2.4, pre-registered FPF 7.16.2D), smoke still blocks."""
     if a == b:
         return LosResult(True, "same_card", None, "same card")
     between = line_between(s, a, b)
     if between is None:
         return LosResult(False, "not_straight", None, "not on one of the eight straight lines [5.2.1]")
-    maxr = 3 if radio else (1 if s["sight"] == "limited" and not is_illuminated(s, b) else 3)  # [RULE 9.1, 9.2.1 p.70]
+    maxr = (
+        3 if radio or daylight else (1 if s["sight"] == "limited" and not is_illuminated(s, b) else 3)
+    )  # [RULE 9.1, 9.2.1 p.70]
     if distance(s, a, b) > maxr:
         return LosResult(False, "too_far", None, f"farther than {maxr} cards [5.2.1]")
     card_a, card_b = state.card(s, a), state.card(s, b)
@@ -196,9 +199,9 @@ def los_detail(s, a, b, radio=False, staging_frei=False, ha=0, hb=0):
     return LosResult(True, "ok", None, "ok")
 
 
-def los(s, a, b, radio=False, staging_frei=False, ha=0, hb=0):
+def los(s, a, b, radio=False, staging_frei=False, ha=0, hb=0, daylight=False):
     """(bool, reason text) as before; see los_detail for the reason code."""
-    r = los_detail(s, a, b, radio=radio, staging_frei=staging_frei, ha=ha, hb=hb)
+    r = los_detail(s, a, b, radio=radio, staging_frei=staging_frei, ha=ha, hb=hb, daylight=daylight)
     return r.ok, r.text
 
 
@@ -210,7 +213,7 @@ def face_down(c):
 def reveal_candidates(s):
     """[RULE 5.2 p.34] 'reveal a hidden card when a friendly non-aircraft unit has LOS to it'; before turn 1 also the
     cards in LOS of the Staging Area (mission setup, e.g. Naktong M1 p.15). Face-down cards count as elevation 1 with dark
-    borders (BGG 3503051, 3550060). Returns {card: [seen from, ..]} for the cards to flip now."""
+    borders (rules forum). Returns {card: [seen from, ..]} for the cards to flip now."""
     hidden = [k for k, c in s["cards"].items() if face_down(c)]
     if not hidden:
         return {}
@@ -266,9 +269,10 @@ def cover_marker(s, e):
 
 def no_point_blank(s, e):
     """No Point Blank fire: [RULE 5.3.2 p.37] units in Bunker/Pillbox; [RULE 7.3.1 p.52] mortars (the tube, not the
-    crew fighting as a Fire Team on the counter's Fire Team side)."""
+    crew fighting as a Fire Team on the counter's Fire Team side, and not a section under an Out of Ammo marker, which
+    fights with S VOF at Close range, 7.18.2, L648)."""
     cv = cover_marker(s, e)
-    mortar = state.is_mortar(e) and not state.fire_team_side(e)
+    mortar = state.is_mortar(e) and not state.fire_team_side(e) and not e.get("out_of_ammo")
     return bool(e.get("no_point_blank")) or mortar or bool(cv and cv["type"] in rules.STRUCTURES)
 
 

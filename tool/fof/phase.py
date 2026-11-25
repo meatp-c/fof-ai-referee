@@ -13,6 +13,7 @@ from . import (
     commands,
     comms,
     contact,
+    defense,
     enemy,
     events,
     fire,
@@ -199,6 +200,8 @@ def _enter_3_3_1b(s, prot):
 def _enter_enemy_check(s, prot):
     """3.4.2 / 3.2.2 (enemy.enemy_segments): Cease Fire without target, open the Activity Checks."""
     event_seg = enemy.enemy_segments(s)[0]
+    if defense.defensive(s):
+        defense.place_scheduled_pcs(s, prot)  # [RULE 8.2.2 p.62] first, then the Activity Checks
     fire.enemy_cease_fire(s, prot)
     enemy.prepare_enemy_check(s, prot)
     if s.get("events_done") == [s["turn"], event_seg]:
@@ -233,6 +236,7 @@ def _enter_3_7_1(s, prot):
                 prot.append(
                     f"{card_id}: flip Pending Fire Mission to its active side (Incoming {x['value']}); units there lose LOS out of the card [3.7.1, 5.4]"
                 )
+    changed |= defense.fpf_renew(s, prot)
     if changed:
         # also fire THROUGH the card (5.4); once after all flips and removals (was once per flip,
         # against a half-updated board); the removal of a marker counts too
@@ -591,6 +595,9 @@ def check_capture(s, prot):
             c.get("casualties_enemy")
             and not state.units_on(s, card_id, "Enemy")
             and (not c.get("pc") or state.units_on(s, card_id, "US"))
+            and (
+                not defense.defensive(s) or defense.behind_mlr(s, card_id) or state.units_on(s, card_id, "US")
+            )  # [RULE 3.5.1 p.16] 'Casualties in front of the MLR on unoccupied cards are not captured'
         ):
             s["prisoners"] = s.get("prisoners", 0) + c["casualties_enemy"]
             prot.append(f"{card_id}: {c['casualties_enemy']} enemy Casualties captured, remove marker [8.15.1]")
@@ -689,7 +696,9 @@ def cmd_retreat(s, args):
     """3.5.2: carry out the retreat of a Paralyzed or Litter Team."""
     if s["phase"] != "3.5.2":
         raise rules.Violation(f"Retreat only in 3.5.2, currently {s['phase']} [RULE 3.5.2 p.16]")
-    rules.need(args, 1, 'retreat "<unit>" [<card>]')
+    rules.need(args, 1, 'retreat "<unit>" [<card>] [--area=<cover>]')
+    area = next((a.split("=", 1)[1] for a in args if a.startswith("--area=")), "open")
+    args = [a for a in args if not a.startswith("--")]
     n = args[0]
     e = state.unit(s, n)
     if not must_retreat(s, e):
@@ -724,7 +733,9 @@ def cmd_retreat(s, args):
     # phone line, fire after the move) instead of moving the counter by hand
     prot.append(f"{n} retreats from {origin} [3.5.2 p.16]")
     if e["side"] == "US":
-        commands.move_unit(s, n, target, "open", exposed=True, prot=prot)
+        commands.move_unit(
+            s, n, target, area, exposed=True, prot=prot
+        )  # 3.5.2 names no area; mission rules may put it under cover
     else:
         enemy.move_enemy(s, n, target, prot, cover=False, how="retreats", rule="3.5.2")
     note = fire.update_activity(s)  # the VOF the team left behind may have been the second occupied card under fire

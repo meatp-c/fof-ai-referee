@@ -14,7 +14,7 @@ def grenade_stack(s, name):
 
 
 def grenade_back_note(s, thrower, target, success, name=None):
-    """7.10.5 Free Grenade Attack Response. K31 (BGG Shonai_Dweller 3563964, 3517434, 3780916): only against a Point Blank
+    """7.10.5 Free Grenade Attack Response. K31 (rules forum): only against a Point Blank
     attack from the same card; never from inside a Bunker/Pillbox, never while Pinned; a LAT only with a VOF and only after
     a successful attack; the attacker must be Spotted."""
     who = name or target.get("type_name", "Target")

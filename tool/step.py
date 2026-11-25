@@ -98,7 +98,7 @@ def git(*args):
 def clear_locks():
     """The VM sandbox cannot delete in the connected folder: move git's leftover lock files aside (never under refs)."""
     gitdir = ROOT / ".git"
-    for lk in list(gitdir.glob("*.lock")) + [gitdir / "objects" / "maintenance.lock"]:
+    for lk in [*gitdir.glob("*.lock"), *(gitdir / "objects").glob("*.lock"), *(gitdir / "refs").rglob("*.lock")]:
         if lk.exists():
             try:
                 lk.rename(gitdir / f"stale-{lk.name}-{os.getpid()}-{abs(hash(str(lk)))}")

@@ -9,6 +9,7 @@ from . import (
     combat,
     commands,
     comms,
+    defense,
     fire,
     fire_support,
     geometry,
@@ -191,7 +192,7 @@ def check_field_setup(s, n, e, k, o):
             raise rules.Violation(
                 f"Units of platoon {', '.join(sorted(str(p) for p in platoons))} already stand on {k}; one platoon only [{af.get('rule', 'Normandy M4 p.28')}]"
             )
-    elif card.get("row") not in af.get("rows", [1]):
+    elif card.get("row") not in af.get("rows", [1]) and not (card.get("staging") and af.get("staging")):
         raise rules.Violation(
             f"Setup only on row {', '.join(str(r) for r in af.get('rows', [1]))}"
             + (f" or on {af['extra_card']} (units of one platoon)" if af.get("extra_card") else "")
@@ -204,7 +205,7 @@ def check_field_setup(s, n, e, k, o):
     ) + (0 if e.get("vehicle") else state.steps(e))
     if _st > 16:
         raise rules.Violation(f"Stacking: {k} would hold {_st} US steps, at most 16 per card [RULE 5.1.5 p.32]")
-    if card.get("cover") and not o.get("--area"):
+    if card.get("cover") and not o.get("--area") and not e.get("vehicle"):  # vehicles never use cover markers
         raise rules.Violation(
             f"{k} has cover ({', '.join(c['id'] + ' ' + c['type'] for c in card['cover'])}): give --area=open|"
             + "|".join(c["id"] for c in card["cover"])
@@ -330,7 +331,7 @@ def cmd_drop(s, args):
             raise rules.Violation(f"{n} is not carrying {number} Phone Line(s)")
         e["lines"] -= number
         c["line_assets"] = c.get("line_assets", 0) + number
-        prot = [f"{n} drops {number} Phone Line(s) as an asset on {e['card']} (no phone line marker) [5.1.6B, BGG D3]"]
+        prot = [f"{n} drops {number} Phone Line(s) as an asset on {e['card']} (no phone line marker) [5.1.6B, D3]"]
     else:
         g = [x for x in comms.radios_of(e) if what in (x["type"], f"{x['type']} {x['net']}")]
         if not g:
@@ -521,10 +522,10 @@ def _set_elevation(s, c, card_id, type_, o, plus):
         c["terrain"] = f"{type_} on {hills} Hill"
         if c.get("edges") != "green" and o.get("--edges"):
             s.setdefault("_hints", []).append(
-                f"{card_id}: white edges of the {type_} card ignored, the Hill card underneath has dark edges [5.2.2A p.35, BGG 3478872, 3447470]"
+                f"{card_id}: white edges of the {type_} card ignored, the Hill card underneath has dark edges [5.2.2A p.35, rules forum]"
             )
         # [RULE 5.2.2A p.35] "The dark LOS borders on the Hill card supersede any light borders on the non-Hill Terrain card"
-        # (Shonai_Dweller BGG 3478872: "There is no white border if you a using terrain on top of a Hill card"); E9
+        # (rules forum: "There is no white border if you a using terrain on top of a Hill card"); E9
         c["edges"] = "green"
 
 
@@ -621,11 +622,22 @@ def cmd_extend(s, args):
     if r >= 10 or c >= 10:  # '210' would be row 2 column 10 and row 21 column 0 at once
         raise rules.Violation(f"Row {r} column {c}: card ids are not unique from row or column 10 on; not supported")
     card_id = state.card_id(r, c)
-    if card_id in s["cards"] or geometry.card_at(s, r, c):
+    if card_id in s["cards"] or any(
+        v["row"] == r and v["column"] == c and not v.get("staging") for v in s["cards"].values()
+    ):  # a Staging Area card in the way moves down below the new row (defensive missions, see below)
         raise rules.Violation(f"Card at row {r} column {c} already exists")
-    if r <= 1:
+    staging_rows = [v["row"] for v in s["cards"].values() if v.get("staging")]
+    shift = 0
+    if defense.defensive(s) and r < geometry.first_card_row(s):
+        # Naktong M3 'Flanks are Open': 'add a new row below Row 1'; the Staging Area stays below the map (2.5)
+        if r < geometry.first_card_row(s) - 1:
+            raise rules.Violation(f"New rows below the map one at a time: next is row {geometry.first_card_row(s) - 1}")
+        shift = max(staging_rows) - r + 1 if staging_rows and max(staging_rows) >= r else 0
+    elif r <= (max(staging_rows) if staging_rows else 1):
         raise rules.Violation("No extension behind the Staging Area")
-    if not any(abs(v["row"] - r) <= 1 and abs(v["column"] - c) <= 1 for v in s["cards"].values()):
+    if not any(
+        abs(v["row"] - r) <= 1 and abs(v["column"] - c) <= 1 for v in s["cards"].values() if not v.get("staging")
+    ):
         raise rules.Violation("Extension only adjacent to existing cards")
     columns = [v["column"] for v in s["cards"].values() if not v.get("outside")]
     outside = r > state.top_row(s) or c < min(columns) or c > max(columns)
@@ -635,7 +647,10 @@ def cmd_extend(s, args):
     except rules.Violation:
         del s["cards"][card_id]
         raise
-    prot = [
+    for v in s["cards"].values():
+        if shift and v.get("staging"):
+            v["row"] -= shift
+    prot = ([f"Staging Area moves {shift} row(s) down, below the new row {r}"] if shift else []) + [
         f"Card {card_id} (row {r}, column {c}) created: {s['cards'][card_id]['terrain']}"
         + (", outside the mission boundaries: off-limits to friendly units [2.4.1, 8.4.5]" if outside else "")
     ]
@@ -749,7 +764,44 @@ def objective_fortify(s, objectives, args, prot):
     done[what] = card_id
 
 
+def objective_fpf(s, objectives, args, prot):
+    """objective fpf <card> <fire asset>: FPF marker before the mission [RULE 7.16.2D p.58]."""
+    rules.need(args, 3, "objective fpf <card> <fire asset, e.g. '105mm HE'>")
+    defense.fpf_place(s, args[1], " ".join(args[2:]), prot)
+
+
+def objective_foxholes(s, objectives, args, prot):
+    """objective foxholes <card> <n>: Foxholes of a Defensive Mission before turn 1 (foxhole_setup: rows, total, per
+    card; Foxholes already on the map count, Naktong M3 MSR 1 keeps those of Mission 2)."""
+    spec = s.get("foxhole_setup")
+    if not spec:
+        raise rules.Violation("This mission places no Foxholes")
+    rules.need(args, 3, "objective foxholes <card> <n>")
+    card_id, k = args[1], rules.int_value(args[2], "objective foxholes <card> <n>")
+    c = state.card(s, card_id)
+
+    def foxholes(cards):
+        return sum(1 for x in cards for cv in x.get("cover", []) if cv["type"] == "Foxholes")
+
+    if c["row"] not in spec["rows"] or c.get("outside"):
+        raise rules.Violation(f"Foxholes only on rows {', '.join(map(str, spec['rows']))} [{spec['rule']}]")
+    if foxholes([c]) + k > spec["per_card"]:
+        raise rules.Violation(
+            f"At most {spec['per_card']} Foxholes per card; {card_id} has {foxholes([c])} [{spec['rule']}]"
+        )
+    total = foxholes(x for x in s["cards"].values() if x["row"] in spec["rows"])
+    if total + k > spec["total"]:
+        raise rules.Violation(
+            f"{spec['total']} Foxholes in all; {total} already on rows {spec['rows']} [{spec['rule']}]"
+        )
+    for _ in range(k):
+        prot.append(f"Foxholes marker {commands.new_cover_marker(s, card_id, 'Foxholes', 1)} (+1) on {card_id}")
+    prot.append(f"Foxholes on rows {spec['rows']}: {total + k} of {spec['total']}")
+
+
 OBJECTIVE_KINDS = {
+    "fpf": objective_fpf,
+    "foxholes": objective_foxholes,
     "fortify": objective_fortify,
     "phaseline": objective_phaseline,
     "route": objective_route,
@@ -1038,7 +1090,10 @@ def setup_pyro(s, n, e, o, prot):
         raise rules.Violation("--pyro=<type>:<code>, e.g. --pyro=RSP:CF [4.4.1 p.30]")
     if type_ not in rules.PYRO_AERIAL + rules.PYRO_COLOR:
         raise rules.Violation(f"Signal devices: {', '.join(rules.PYRO_AERIAL[:4] + rules.PYRO_COLOR)} [4.4.1 p.30]")
-    if s.get("patrol_mission"):
+    if s.get("type") == "defensive":
+        if code not in rules.PYRO_CODES_DEF:
+            raise rules.Violation(f"Code from the defensive list: {', '.join(rules.PYRO_CODES_DEF)} [4.4.1 p.30]")
+    elif s.get("patrol_mission"):
         # [RULE 4.4.1 p.30] Patrol Mission Pyrotechnic Signal Options
         if code not in rules.PYRO_CODES_PAT and not re.fullmatch(r"M2RP[1-4]", code):
             raise rules.Violation("code from the patrol list: CF, M2RP<1-4>, M2PO, M2S [4.4.1 p.30]")
@@ -1057,6 +1112,7 @@ CAMPAIGN_SETUP_STEPS = (
     ("--asset", setup_assets),
     ("--lines", setup_lines),
     ("--pyro", setup_pyro),
+    ("--fpl", lambda s, n, e, o, prot: defense.fpl_set(s, n, e, o["--fpl"], prot)),
 )
 
 
@@ -1081,6 +1137,19 @@ def campaign_setup_notes(s):
             + ", ".join(f"{g['type']} {g['net']}" for g in s["radio_free"])
             + " (setup <unit> --device=<type>, 2.3.4)"
         )
+    spec = s.get("foxhole_setup")
+    if spec:
+        n = sum(
+            1
+            for c in s["cards"].values()
+            if c["row"] in spec["rows"]
+            for x in c.get("cover", [])
+            if x["type"] == "Foxholes"
+        )
+        if n < spec["total"]:
+            h.append(
+                f"Foxholes {n} of {spec['total']} on rows {spec['rows']}: objective foxholes <card> <n> [{spec['rule']}]"
+            )
     if "ccp" in s.get("objectives", {}) and not (
         s.get("ccp") or s["objectives"].get("ccp")
     ):  # objective ccp writes s["ccp"]
@@ -1108,6 +1177,18 @@ def _patrol_setup_errors(s):
     return f
 
 
+def _start_cards(s):
+    """Where units set up: the rows of a field setup (defensive missions), else the Staging Area cards."""
+    if s.get("setup_field"):
+        return (
+            "card in row "
+            + "/".join(str(r) for r in s["setup_field"].get("rows", [1]))
+            + (" or a Staging Area card" if s["setup_field"].get("staging") else "")
+        )
+    st = sorted(k for k, c in s["cards"].items() if c.get("staging"))
+    return f"{st[0]}-{st[-1]}" if st else "card"
+
+
 def check_campaign_setup(s):
     """Before the first 'phase next': mandatory mission choices done?"""
     f = []
@@ -1119,7 +1200,7 @@ def check_campaign_setup(s):
         and (not s.get("patrol_mission") or n in (s.get("patrol") or {}).get("members", []))
     ]
     if without:
-        f.append("no starting card: " + ", ".join(without) + " (setup <unit> <11-14>)")
+        f.append("no starting card: " + ", ".join(without) + f" (setup <unit> <{_start_cards(s)}>)")
     if s.get("co_tac_medium") is None and "phone_lines" in s:
         f.append('CSR 1: setup "CO HQ" --net=radio|phone')
     if s.get("arty_jeep_possible") and s.get("arty_jeep_choice") is None:
@@ -1132,6 +1213,11 @@ def check_campaign_setup(s):
             f.append(f"{t}: objective {({'primary': 'primary', 'secondary': 'secondary'}).get(k, k)} <card>")
     if s.get("patrol_mission"):
         f += _patrol_setup_errors(s)
+    f += [
+        f"FPF: objective fpf <card> {a} [7.16.2D p.58]"
+        for a in s.get("fpf_values") or {}
+        if a not in (s.get("fpf") or {})
+    ]
     oh = [k for k, c in s["cards"].items() if not c.get("staging") and not c.get("terrain")]
     if oh:
         f.append("Terrain missing: " + ", ".join(sorted(oh)) + " (terrain <card> <type>)")

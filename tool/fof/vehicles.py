@@ -1473,7 +1473,7 @@ def tank_better_cards(s, n):
 
 
 def enemy_tank_action(s, st, n, o):
-    """[Naktong M1 MSR 3 p.19, BGG 3529491]: the first priority that applies. 1 AT Fire at a visible US vehicle;
+    """[Naktong M1 MSR 3 p.19, rules forum]: the first priority that applies. 1 AT Fire at a visible US vehicle;
     2 Concentrate Fire on a US Bazooka/RCL team under its VOF; 3 move to the closest card with a better C&C value (stop
     and Move & Fire as soon as priority 1 applies); 4 Concentrate Fire on a US LMG/HMG under its VOF; else no action."""
     e = s["units"][n]
@@ -1560,7 +1560,7 @@ def enemy_tank_action(s, st, n, o):
         ]
     finish_shooter(s, n, prot)
     e["has_acted"] = True
-    prot.append(f"{n}: no priority applies, stays where it is (BGG 3553563) [MSR 3]")
+    prot.append(f"{n}: no priority applies, stays where it is (rules forum) [MSR 3]")
     st["next"] = "Enemy"  # the enemy acted (no action); hand over like end_action
     switch_side(s, prot)
     return prot

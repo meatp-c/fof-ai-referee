@@ -10,7 +10,7 @@ def radios_of(
 ) -> list[dict]:
     """Radios carried by the unit (setup field 'radio': [{type, net}]); destroyed ones do not count. A radio mounted in a
     vehicle (mounted, Arty Jeep CSR 1) works while the unit is on board of that vehicle or, given the game
-    state s, while the unit is on the same card as the vehicle (Stead BGG 3747382: 'it has a phone line that the
+    state s, while the unit is on the same card as the vehicle (rules forum: 'it has a phone line that the
     FO takes with him when he gets off')."""
 
     def mounted_ok(g):
@@ -167,7 +167,7 @@ def communication(s: state.GameState, hq_name: str, target_name: str, action_id:
 
 def chain_of_command(s: state.GameState, hq_name: str, target_name: str) -> bool:
     """4.0 p.18 Command Reference Table: PLT HQ orders its own platoon units and any LAT; CO HQ/Staff everything except higher HQs.
-    A unit on its Fire Team side is a LAT until it is back on its front side (K48, BGG 3455337, 3677806)."""
+    A unit on its Fire Team side is a LAT until it is back on its front side (K48, rules forum)."""
     hq, recipient = state.unit(s, hq_name), state.unit(s, target_name)
     if hq_name == target_name or state.is_lat(recipient) or state.fire_team_side(recipient):
         return True
@@ -335,7 +335,7 @@ def spot_modifiers(s, spotter, target_card_):
 
 
 def phone_nodes(s: state.GameState) -> set[str]:
-    """Cards that are part of the phone line network: intact line, phone in use (implicit line, BGG E28), Staging (integrated)."""
+    """Cards that are part of the phone line network: intact line, phone in use (implicit line, E28), Staging (integrated)."""
     nodes = set()
     for k, c in s["cards"].items():
         if c.get("staging") or any(not l.get("cut") for l in c.get("lines", [])):
@@ -348,7 +348,7 @@ def phone_nodes(s: state.GameState) -> set[str]:
 
 def phone_net_connected(s, a, b, diag=None):
     """[RULE 4.3.4 p.28] 'unbroken string of phone line markers or other phones'; Staging with integrated lines.
-    Returns: False, True (without diagonal) or 'diagonal' (only via diagonal adjacency, open U14)."""
+    Returns: False, True (without diagonal) or 'diagonal' (only via diagonal adjacency; U14, confirmed by the example of 4.3.4 p.28)."""
     if diag is None:
         if phone_net_connected(s, a, b, False):
             return True
@@ -394,9 +394,7 @@ def phone_link(s: state.GameState, a_name: str, b_name: str) -> tuple[bool, str]
     link = phone_net_connected(s, a["card"], b["card"])
     if link:
         return True, f"EE8 CO TAC, line chain {a['card']} to {b['card']}" + (
-            " (via diagonally adjacent cards)" + state.open_reading(s, "U14_phone_diagonal")
-            if link == "diagonal"
-            else ""
+            " (via diagonally adjacent cards, example 4.3.4 p.28)" if link == "diagonal" else ""
         ) + " [4.3.4 p.28]"
     return False, f"no unbroken line chain {a['card']} to {b['card']} (line cut or missing) [4.3.4 p.28]"
 
@@ -419,6 +417,33 @@ def lay_line(s, n, e, from_, prot, o=None):
     )
 
 
+def lay_line_setup(s, card_id, prot):
+    """[RULE 2.4.1B p.10] 'If there are field fortifications and phone lines available for the mission, these can be
+    set up behind the MLR before the mission begins.' Lines come from the pool (CSR 1), one per card (4.3.4)."""
+    from . import defense  # lazy: defense imports fire, fire imports comms
+
+    if not (state.in_setup(s) and defense.defensive(s)):
+        raise rules.Violation(
+            "Phone Lines go on the map without a unit only before turn 1 of a Defensive Mission [2.4.1B p.10]; otherwise line lay <card> <unit>"
+        )
+    if s.get("co_tac_medium") != "phone":
+        raise rules.Violation(
+            'Phone Lines only if the CO TAC Net uses telephones: setup "CO HQ" --net=phone [CSR 1 p.13]'
+        )
+    c = state.card(s, card_id)
+    if c.get("staging") or not defense.behind_mlr(s, card_id):
+        raise rules.Violation(
+            f"{card_id}: Phone Lines only on map cards behind the MLR (the Staging Area has its own lines) [2.4.1B p.10]"
+        )
+    if c.get("lines"):
+        raise rules.Violation(f"{card_id} already has a Phone Line (one per card) [4.3.4 p.28]")
+    if s.get("lines_pool", 0) <= 0:
+        raise rules.Violation("No Phone Line left in the pool [CSR 1 p.13]")
+    c["lines"] = [{"cut": False}]
+    s["lines_pool"] -= 1
+    prot.append(f"Phone Line on {card_id} ({s['lines_pool']} left in the pool) [2.4.1B p.10, 4.3.4 p.28]")
+
+
 def cmd_line(s, args):
     """Phone lines: result of the damage check in 3.7.4 (ok|cut) or manual laying."""
     from . import cli  # lazy: one usage text, from the command table
@@ -426,7 +451,9 @@ def cmd_line(s, args):
     usage = cli.usage("line")
     rules.need(args, 1, usage)
     prot = []
-    if args[0] == "lay":
+    if args[0] == "lay" and len(args) == 2:
+        lay_line_setup(s, args[1], prot)
+    elif args[0] == "lay":
         rules.need(args, 3, usage)  # 'line lay <card>' without the unit was an IndexError
         card_id, n = args[1], args[2]
         e = state.unit(s, n)

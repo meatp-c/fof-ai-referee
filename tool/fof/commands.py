@@ -17,6 +17,7 @@ from . import (
     combat,
     comms,
     contact,
+    defense,
     enemy,
     events,
     fire,
@@ -395,7 +396,7 @@ def gi_skill_scope(s, ctx):
 def cmd_gi(s, args):
     if s["phase"] != "3.3.2d":
         raise rules.Violation(f"General Initiative only in 3.3.2d, currently {s['phase']} [RULE 3.3.2d p.16]")
-    if len(args) == 2 and args[0] == "skill":  # K49 (BGG 3597449): any time during the impulse, also after the draw
+    if len(args) == 2 and args[0] == "skill":  # K49 (rules forum): any time during the impulse, also after the draw
         if not s["commands"].get("GI", {}).get("activated"):
             raise rules.Violation("General Initiative skill after the draw: fof.py gi <card no|?> <small number> first")
         txt = _use_gi_skill(s, args[1])
@@ -601,6 +602,9 @@ def check_move(s, e, n, target_card, action_id):
         raise rules.Violation(
             f"{target_card} lies outside the mission boundaries (map extension); friendly units may not go there [RULE 2.4.1 p.10, 8.4.5 p.65]"
         )
+    if e.get("fpl"):
+        raise rules.Violation(f"{n} has an FPL marker and may not move [RULE 7.2.4 p.52]")
+    defense.mlr_move_check(s, e, n, target_card, action_id)
     if e["side"] == "US" and s.get("hold_up") == s["turn"] and not state.units_on(s, target_card):
         raise rules.Violation(
             f"Hold up!: no movement onto an unoccupied card this turn ({target_card}) [Normandy M3 p.26]"
@@ -1041,6 +1045,9 @@ def _order_move(s, ctx):
         ctx.action_id == "4.2.2a"
         and plain not in (True, *YES_WORDS)
         and infiltrate_possible(s, ctx.recipient, target_card)
+        and not state.card(s, target_card).get(
+            "staging"
+        )  # L651: no Exposed marker in the Staging Area, nothing to gain
     ):
         # a Move where an Infiltrate would be possible is never better (a failed attempt is the same Move)
         raise rules.Violation(
@@ -1076,8 +1083,8 @@ def platoon_move_members(s, orig_name, orig, action_id):
             continue
         if not state.good_order(e) or rules.EXPOSED in e["status"]:
             continue
-        if e.get("on_board") or e.get("vehicle"):
-            continue  # vehicles and units on board move in phase 3.6, not with the platoon
+        if e.get("on_board") or e.get("vehicle") or e.get("fpl"):
+            continue  # vehicles and units on board move in phase 3.6, FPL guns not at all (7.2.4)
         if action_id == "4.2.2d" and (e.get("tripod") or e.get("vof_rating") == "H"):
             continue
         single = "4.2.2a" if action_id == "4.2.2b" else "4.2.2c"
@@ -1349,9 +1356,21 @@ def _order_convert_team(s, ctx):
             + ("" if ctx.success == "yes" else ", automatic without VOF")
             + " [6.5.1]"
         )
+        _fire_after_conversion(s, ctx)
     else:
         ctx.prot.append(f"{ctx.target_name}: conversion failed")
         s["last_attempt"] = [ctx.target_name, ctx.action_id, s["phase"]]
+
+
+def _fire_after_conversion(s, ctx):
+    """L645 [6.1.1]: a team that changed type has a new range (Assault Team P, Fire Team C): a target out of reach
+    ceases, an unengaged team opens fire."""
+    e, n = ctx.recipient, ctx.target_name
+    tgt = e.get("target")
+    if tgt is not None and tgt != e["card"] and tgt not in fire.fire_candidates(s, n):
+        fire.cease_fire(e)
+        ctx.prot.append(f"{n}: {tgt} is out of its new range: Cease Fire [6.1.1]")
+    fire.open_fire(s, ctx.prot, only=[n])
 
 
 def _order_assault_to_fire_team(s, ctx):
@@ -1361,6 +1380,7 @@ def _order_assault_to_fire_team(s, ctx):
     ctx.recipient["type"], ctx.recipient["experience"] = "Fire Team", "Green"
     combat.set_lat_values(ctx.recipient, "Fire Team")
     ctx.prot.append(f"{ctx.target_name} becomes Fire Team")
+    _fire_after_conversion(s, ctx)
 
 
 def _check_flip_to_front(s, ctx):
@@ -1413,14 +1433,15 @@ def _order_detach_team(s, ctx):
     ctx.recipient["steps"] = state.steps(ctx.recipient) - 1
     new = new_name(s, team, side=ctx.recipient["side"], card=ctx.recipient["card"])
     s["units"][new] = combat.new_lat(ctx.recipient, team, ctx.target_name)
-    # (replaces E103) [Stead BGG 3493975, 3727147, 2nd printing] the detached team is placed without an Exposed
+    # (replaces E103) [rules forum, 2nd printing] the detached team is placed without an Exposed
     # marker; the squad stays Exposed
     s["units"][new]["status"] = []
     exposed = rules.EXPOSED in ctx.recipient["status"]
     ctx.prot.append(
         f"{ctx.target_name} down to {ctx.recipient['steps']} steps, place {new} on {ctx.recipient['card']}"
-        + (" (not Exposed; the squad stays Exposed, Stead BGG 3727147)" if exposed else "")
+        + (" (not Exposed; the squad stays Exposed, rules forum)" if exposed else "")
     )
+    fire.open_fire(s, ctx.prot, only=[new])  # L647 [6.1.1]: the new team engages a valid target at once
 
 
 def _order_supplement_squad(s, ctx):
@@ -1542,6 +1563,10 @@ def _order_concentrate_fire(s, ctx):
     if not fire.is_firing(ctx.recipient):
         raise rules.Violation(f"{ctx.target_name} is not firing [RULE 4.2.4b p.25]")
     target_card = fire.effective_fire_target(s, ctx.target_name)
+    if ctx.o.get("--target") and ctx.o["--target"] != target_card:  # L643: no silent swap to the card it fires at
+        raise rules.Violation(
+            f"{ctx.target_name} fires at {target_card}, not {ctx.o['--target']}: Concentrate Fire only on that card [RULE 7.11.1 p.56]"
+        )
     if not spotted_enemies(s, target_card):
         raise rules.Violation(f"No Spotted enemy on {target_card} [RULE 4.2.4b p.25]")
     if ctx.o.get("--jam") == "yes" and grenades.jam_prone(ctx.recipient):
@@ -1755,9 +1780,19 @@ def _order_4_2_1l(s, ctx):
 def _order_cease_fire(s, ctx):
     """Order handler for: action_id == '4.2.4k'"""
     card_id = ctx.recipient["card"]
+    if ctx.o.get("--fpf"):
+        # [RULE 7.16.2D p.58] the FPF fires 'until told to stop by any FO or HQ capable of calling for Fire Missions'
+        if ctx.target_name not in (s.get("cff_observers") or {}):
+            raise rules.Violation(f"Stop an FPF: Recipient an observer ({', '.join(s.get('cff_observers') or {})})")
+        defense.fpf_stop(s, ctx.o["--fpf"], ctx.prot)
+        return
+    lifted = defense.fpl_lift(s, card_id, ctx.prot, firing_only=True)
     # [RULE 4.2.4k Action Menu: 'Remove the VOF/PDF generated by all occupants of the card ... passed on and carried
     # out by all units on the card whether they are in communication or not']: the Recipient itself need not be firing
-    if not any(e["side"] == "US" and e["card"] == card_id and fire.is_firing(e) for e in s["units"].values()):
+    if (
+        not any(e["side"] == "US" and e["card"] == card_id and fire.is_firing(e) for e in s["units"].values())
+        and not lifted
+    ):
         raise rules.Violation(f"No friendly unit on {card_id} is firing [RULE 4.2.4k p.26]")
     # [RULE 4.3.1 p.27 note] "the order will be passed on to all occupants of a card (including Pinned units)" (K21)
     stopped = []
@@ -1775,9 +1810,10 @@ def _order_shift_fire(s, ctx):
     """Order handler for: action_id == '4.2.4l'"""
     target_card = ctx.o.get("--target")
     card_id = ctx.recipient["card"]
+    fpl_units = defense.fpl_lift(s, card_id, ctx.prot)  # [RULE 7.2.4 p.52] Shift Fire: the gun loses its FPL marker
     # like Cease Fire the order is passed on to all occupants of the card; the Recipient itself need not fire
-    if not target_card or not any(
-        e["side"] == "US" and e["card"] == card_id and fire.is_firing(e) for e in s["units"].values()
+    if not target_card or not (
+        fpl_units or any(e["side"] == "US" and e["card"] == card_id and fire.is_firing(e) for e in s["units"].values())
     ):
         raise rules.Violation(
             f"Shift Fire: --target=<card in LOS>, a friendly unit on {card_id} must be firing [RULE 4.2.4l p.26]"
@@ -1820,6 +1856,10 @@ def _order_shift_fire(s, ctx):
                 continue
             e["target"] = target_card
             e.pop("concentrated", None)
+    for n in fpl_units:  # [RULE 7.2.4 p.52] a gun that waited on FPL opens fire on the new card as a regular MG
+        e = s["units"][n]
+        if not fire.is_firing(e) and geometry.in_range(s, e, target_card) and geometry.los(s, card_id, target_card)[0]:
+            e["target"] = target_card
     if ceased:
         # [RULE 6.1.1 p.39, 6.3.5 p.44] a unit that cannot fire along the new PDF opens fire at once on an enemy it
         # can target, which places a second PDF
@@ -1939,6 +1979,7 @@ ORDER_HANDLERS = {
     "4.2.1l": _order_4_2_1l,
     "4.2.1i": _order_4_2_1i,
     "4.2.4k": _order_cease_fire,
+    "4.2.4m": lambda s, ctx: defense.order_fpf_fpl(s, ctx),
     "4.2.4l": _order_shift_fire,
     "4.2.1b": _order_4_2_1b,
     "4.2.1c": _order_4_2_1c,
@@ -2237,6 +2278,10 @@ def pre_draw_checks(s, ctx):
     """Legality of an attempt before the card draw (Spot LOS, Grenade Attack, Concentrate Fire target, Infiltrate 5.1.4)
     and the draw modifiers; without --success the draw prompt is raised (draw_prompt)."""
     action_id, o, recipient, success = ctx.action_id, ctx.o, ctx.recipient, ctx.success
+    if recipient.get("fpl") and action_id.startswith("4.2.2"):
+        raise rules.Violation(
+            f"{ctx.target_name} has an FPL marker: no move, not even within the card [RULE 7.2.4 p.52]"
+        )
     extra_cff = 0
     if action_id == "4.2.4i":
         ctx.base_cff, extra_cff, ctx.agency = fire_support.cff_precheck(s, recipient, ctx.target_name, o)
@@ -2249,6 +2294,9 @@ def pre_draw_checks(s, ctx):
         ctx.extra = extra_cff
         if extra_cff:
             ctx.mods = [(f"Target marker {ctx.agency} on {o['--target']}", extra_cff)]
+    if action_id in ("4.2.4i", "4.2.4j") and ctx.recipient_card.get("staging"):
+        # L640 [RULE 2.5 p.12] "may not fire (or call for offmap fire) or Spot"
+        raise rules.Violation("No Call for Fire from the Staging Area [2.5 p.12]")
     if action_id == "4.2.4a":
         target_k = o.get("--target")
         if not target_k:
@@ -2521,7 +2569,7 @@ def order_comms_action(s, target_name, action_id, o, orig, prot):
         gone = f"{g[0]['type']} {to_}"
         if gone not in s.get("radio_destroyed", []):
             raise rules.Violation(
-                f"No {g[0]['type']} of net {to_} is Removed from Play; only the same device type can replace it [4.2.1j p.22, BGG D2]"
+                f"No {g[0]['type']} of net {to_} is Removed from Play; only the same device type can replace it [4.2.1j p.22, D2]"
             )
         s["radio_destroyed"].remove(gone)
         s["radio_destroyed"].append(f"{g[0]['type']} {from_}")

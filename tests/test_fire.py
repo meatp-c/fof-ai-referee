@@ -57,7 +57,7 @@ def test_grazing_fire_stops_at_an_elevation_change_and_at_smoke(board):
     board["cards"]["13"]["elevation"] = 2  # level then uphill: no longer the same elevation
     assert fire.grazing_cards(board, "MG") == ["12"]
     board["cards"]["13"]["elevation"] = 1
-    board["cards"]["11"]["elevation"] = 2  # MG on a hill, 2-1-1: shoots down at the nearest card only (BGG 3535366)
+    board["cards"]["11"]["elevation"] = 2  # MG on a hill, 2-1-1: shoots down at the nearest card only (rules forum)
     board["units"]["MG"]["target"] = "13"
     board["units"]["Enemy 1"]["card"] = "13"
     assert fire.grazing_cards(board, "MG") == []

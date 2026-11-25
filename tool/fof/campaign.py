@@ -45,8 +45,12 @@ def secured_for_reattempt(s, k):
 
 
 def campaign_objective_status(s):
-    objectives = s.get("objectives", {})
     zr = s["objective_rules"]
+    if "defend_secure" in zr:
+        from . import defense
+
+        return defense.objective_status(s)
+    objectives = s.get("objectives", {})
     parts, ok = [], True
     for key in zr.get("secure", []):
         k = objectives.get(key)
@@ -65,6 +69,10 @@ def campaign_objective_status(s):
 
 def xp_mission_end(s, prot):
     """Card points at the end of an attempt, no card twice per mission (3.9 step 1 note, 12.1; Errata 4)."""
+    if s.get("type") == "defensive":
+        from . import defense
+
+        return defense.xp_mission_end(s, prot)
     tab = s["campaign"].get("xp_table", {})
     assigned = s.setdefault("xp_cards", [])
     objectives = s.get("objectives", {})
@@ -109,6 +117,19 @@ def guards_returning(s, prot):
     )
 
 
+def replacement_text(k, casualties):
+    """Replacements after a successful mission [12.4 p.81]: Green steps per the mission instructions plus one Veteran
+    step per 'veteran_per_casualties' casualty steps. A campaign that grants none after this mission sets
+    'replacement_green' 0 and 'veteran_per_casualties' 0 (L651, e.g. Naktong missions 2 to 5, CSR 4)."""
+    green, per = k.get("replacement_green", 6), k.get("veteran_per_casualties", 4)
+    if not green and not per:
+        return "no replacements after this mission" + (
+            f" ({k['replacement_note']})" if k.get("replacement_note") else ""
+        )
+    vet = casualties // per if per else 0
+    return f"replacements {green} Green plus {vet} Veteran ({casualties} casualty steps over the whole mission, 1 per {per or '-'}) [12.4 p.81]"
+
+
 def campaign_mission_end(s, prot):
     if s.get("patrol_mission"):
         return patrol_end(s, prot)
@@ -118,11 +139,9 @@ def campaign_mission_end(s, prot):
     k = s["campaign"]
     prot.append("Mission objective: " + txt + (" ACHIEVED" if ok else " NOT achieved"))
     if ok:
-        vet = s.get("us_casualties_total", 0) // k.get("veteran_per_casualties", 4)
         prot.append(
             f"Mission successful. Between missions (12.2 p.81): spend {sum(x['points'] for x in s.get('xp', []))} Experience points, "
-            f"replacements {k.get('replacement_green', 6)} Green plus {vet} Veteran ({s.get('us_casualties_total', 0)} casualty steps over the whole mission, 1 per 4) [12.4 p.81, Normandy p.13]; "
-            "replace ammo and assets completely (BGG E14)"
+            f"{replacement_text(k, s.get('us_casualties_total', 0))}; replace ammo and assets completely (E14)"
         )
         guards_returning(s, prot)
         lost = [f"{n} ({', '.join(e['skills'])})" for n, e in s["units"].items() if e.get("skills")]
@@ -171,7 +190,7 @@ def patrol_plan(s):
 
 
 def patrol_units(s):
-    """Units of the patrol on the board, teams split off from them included (Litter and Paralyzed Teams too) [BGG 3735044, 3278500]."""
+    """Units of the patrol on the board, teams split off from them included (Litter and Paralyzed Teams too) [rules forum]."""
     members = patrol(s).get("members", [])
     return [n for n, u in s["units"].items() if n in members or u.get("origin") in members]
 
@@ -182,7 +201,7 @@ def patrol_move(s, n, from_, target_card, prot):
     if not p or p.get("success"):
         return
     if n not in p.get("members", []):
-        # [Normandy M3 p.24 'at least one unit'; BGG 3760839: also LAT, Staff, HQ of the patrol] LATs from patrol units count too
+        # [Normandy M3 p.24 'at least one unit'; rules forum: also LAT, Staff, HQ of the patrol] LATs from patrol units count too
         if s["units"].get(n, {}).get("origin") in p.get("members", []):
             p.setdefault("members", []).append(n)
         else:
@@ -194,7 +213,7 @@ def patrol_move(s, n, from_, target_card, prot):
         p["route_index"] = i + 1
         prot.append(f"Route Point {i + 1} on {target_card} reached: remove marker [MSR 2]")
         book_xp(s, _route_xp(s), f"Route Point {i + 1} ({target_card}), patrol Platoon {p['platoon']}", prot)
-        # [BGG Shonai_Dweller 3552585, 3520262] if a patrol unit already stands on the next Route Point, it is taken at once as well
+        # [rules forum] if a patrol unit already stands on the next Route Point, it is taken at once as well
         while p["route_index"] < 4:
             j = p["route_index"]
             da = [m for m in p.get("members", []) if m in s["units"] and s["units"][m].get("card") == route[j]]
@@ -202,7 +221,7 @@ def patrol_move(s, n, from_, target_card, prot):
                 break
             p["route_index"] = j + 1
             prot.append(
-                f"Route Point {j + 1} on {route[j]}: {', '.join(da)} already there, remove marker [MSR 2, BGG 3552585]"
+                f"Route Point {j + 1} on {route[j]}: {', '.join(da)} already there, remove marker [MSR 2, rules forum]"
             )
             book_xp(
                 s,
@@ -960,7 +979,7 @@ def reset_pools_and_events(s, prot):
     if s.get("counterattack"):
         s["enemy_tactic"] = s["counterattack"].get("tactic_before", s.get("enemy_tactic"))
         s.pop("counterattack")
-        prot.append("Counterattack ends with the last turn (BGG E16)")
+        prot.append("Counterattack ends with the last turn (E16)")
 
 
 def replace_patrol_markers(s, prot):
