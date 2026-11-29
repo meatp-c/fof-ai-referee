@@ -67,7 +67,7 @@ and the German names of earlier releases both work. Most used:
 status | check | rule <no> | search <term> | options
 phase next | event ? yes <R#> | event ? no
 hq <HQ> | card ? <number> | activate <HQ> | order <HQ|GI> <unit> <action id> [--target=<card>] [--success=yes|no] [--area=C1|open] | done
-gi ? <number> | gi skill <HQ> | enemycheck | enemyaction <enemy> "<result>" | pc reveal <card> <A|B|C> | pc <card> | pc contact <card> <package> --direction=Front|Left|Right
+gi ? <number> | gi skill <HQ> | enemycheck | enemyaction <enemy> "<result>" | pc reveal <card> <A|B|C> | pc <card> | pc options <card> | pc contact <card> <package> --direction=Front|Left|Right
 ncm <unit> | ncm next | hit <unit> HIT|PIN|MISS [letters] | mine <unit> yes|no | capture <enemy> <guard> | endturn
 setup <unit> <card> [--area=C1] [--platoon=<n>] [--asset=<type>] | terrain <card> <type> | extend <row> <col> <type>
 objective primary|route|cop|concentration ... | visibility <light> | illum <card> <top> [<bottom>]
@@ -79,6 +79,8 @@ multistory <card>                 record the Multi-Story symbol (Upper Story mar
 retreat <unit> [<card>]           3.5.2 retreat of a Paralyzed/Litter Team (mandatory retreats are enforced)
 grenade response <unit> --success=yes|no   7.10.5 free grenade response after a Point Blank attack (no Command)
 xp promote <unit> --from=Green|Line --steps=n | xp skill <HQ> <skill>   promotions and skill purchases between missions (12.3, 12.7)
+campaign between | campaign company [--out=<json>] [--md=<file>]   Between Mission Sequence (12.2) and the company for the next mission
+sequence <a,b,c,..> [<R#> ..] [--draw]   random order from R# draws, noted in the log
 undo <entry no> --reason=..       restore the state after that entry, lists the discarded entries for the board
                                   (<game>/commands.txt keeps every command that changed the game, in order)
 vehicle move <v> <card> | vehicle fire <unit> <target> | vehicle cf <v> --unit= --success= | vehicle spot <v> --target= --success= | vehicle done <unit>

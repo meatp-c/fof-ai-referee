@@ -85,11 +85,13 @@ GAME = {
     ),
     "protocol_entries": ("mission", "snapshots only: the number of protocol entries (the protocol is not copied)"),
     "card_edges": ("setup", "edges printed on terrain cards by card number, as read off the cards"),
+    "terrain_deck": ("setup", "deck letter for the terrain card database (N, K, V), else from the campaign name"),
     "patrol_plan": ("setup", "Combat Patrol layout of the mission (campaign.PATROL_PLAN names the fields)"),
     "options": ("setup", "chosen readings of open rules questions (U-options), state.option"),
     "campaign": ("mission", "campaign record: attempt, ... (12.x)"),
     "attempt_plan": ("setup", "turns, visibility and enemy values per attempt"),
     "mission_end": ("mission", "the mission has ended (campaign steps allowed)"),
+    "between": ("mission", "the Between Mission Sequence (12.2) was started with 'campaign between'"),
     "reattempt_setup": ("attempt", "setup of a reattempt is running (3.9)"),
     "reattempt_secured": ("attempt", "cards secured at the end of the attempt, snapshot for reattempt step 5"),
     "setup_field": ("setup", "units set up on the field instead of the staging area (defensive missions)"),
@@ -304,6 +306,7 @@ UNIT = {
     "breakdown_note": ("setup", "note on the breakdown"),
     "fj_breakdown": ("setup", "German FJ breakdown with R#"),
     "origin": ("mission", "unit a LAT came from"),
+    "guard_return": ("mission", "a guard step back with the company between missions; keeps its level (8.15)"),
     "pc_origin": ("mission", "PC marker an enemy unit came from"),
     "package": ("mission", "enemy package number"),
     "source": ("setup", "source of the values (mission book page)"),
@@ -375,6 +378,7 @@ CARD = {
     "multistory": ("mission", "multi-storey building"),
     "urban": ("mission", "urban card"),
     "op": ("mission", "observation post"),
+    "helicopter": ("mission", "helicopter icon on the card: LZ allowed (11.1.3)"),
     "mortar_banned": ("mission", "no mortar fire onto the card"),
     "burst": ("mission", "burst symbol value (Incoming, indirect mortar)"),
     "pc": ("mission", "PC marker letter (or ?)"),
@@ -425,6 +429,13 @@ COMMANDS = {
 
 # ---------------------------------------------------------------- keys of smaller sub-structures (not field-checked)
 SUBKEYS = {
+    # card edges (cards[..]["edges"], card_edges) and the terrain catalog (carddb.py)
+    "top": "edges: top edge colour",
+    "bottom": "edges: bottom edge colour",
+    "left": "edges: left edge colour",
+    "right": "edges: right edge colour",
+    "diagonal": "edges: corner colour (diagonal LOS)",
+    "elevation_plus": "terrain_catalog: the card itself is this many levels up (Embankment)",
     # at36 (vehicles.py)
     "action": "at36: running vehicle action",
     "plan": "at36 action: remaining plan steps",

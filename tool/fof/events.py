@@ -377,6 +377,8 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
     for n, e in s["units"].items():
         if e["side"] != "Enemy" or not (state.pinned(e) or state.is_lat(e) or state.fire_team_side(e)):
             continue
+        if e.get("on_board"):  # [Naktong M4 MSR 2] no actions from Events while mounted in a truck
+            continue
         s["event_units"].append(n)  # no Activity Check in the check segment (prepare_enemy_check)
         if fire.vof_against(s, e["card"], "Enemy") is None:
             if state.pinned(e):
@@ -413,6 +415,8 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
 def _enemy_fall_back(s, ev, o, prot, i, without_us):
     for n, e in list(s["units"].items()):
         if e["side"] != "Enemy" or state.pinned(e):
+            continue
+        if e.get("vehicle") or e.get("on_board"):  # 'infantry units'; passengers take no Event actions (M4 MSR 2)
             continue
         if e.get("immobile"):
             prot.append(f"{n} is immobile (AT gun), stays [8.12 p.68]")

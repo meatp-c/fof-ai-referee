@@ -44,6 +44,12 @@ COMMANDS = [
     ("options", "setup.cmd_options", "options", "open rules questions (Ux) and the chosen reading"),
     ("note", "setup.cmd_note", "note <text>", "free-text protocol entry"),
     (
+        "sequence",
+        "setup.cmd_sequence",
+        "sequence <item,item,..> [<R#> ..] [--draw]",
+        "random order from R# draws (column of the list length, then one lower each), noted in the log",
+    ),
+    (
         "names",
         "setup.cmd_names",
         "names lat card|numbered",
@@ -53,7 +59,7 @@ COMMANDS = [
     (
         "terrain",
         "setup.cmd_terrain",
-        "terrain <card> <type> [--no=..] [--hill=n] [--edges=top:white,..] [--cc=..]",
+        "terrain <card> <type>|#<card number> [--no=..] [--rotated=yes] [--hill=n] [--edges=top:white,..] [--cc=..]",
         "enter a random terrain card (2.2.1)",
     ),
     (
@@ -181,7 +187,7 @@ COMMANDS = [
     (
         "pc",
         "contact.cmd_pc",
-        "pc [<card>] | pc reveal <card> <A|B|C> | pc set <card> <A|B|C|?> | pc clear <card> | pc contact <card> <package> [--direction=Front|Left|Right] [--place=K] [--type=..] [--variant=..]",
+        "pc [<card>] | pc options <card> | pc reveal <card> <A|B|C> | pc set <card> <A|B|C|?> | pc clear <card> | pc contact <card> <package> [--direction=Front|Left|Right] [--place=K] [--type=..] [--variant=..]",
         "potential contact and enemy placement (8.2 to 8.4)",
     ),
     (
@@ -253,7 +259,12 @@ COMMANDS = [
         "reconstitute <unit> --from=<LAT,..> [--experience=..]",
         "reconstitute a unit from LATs between missions",
     ),
-    ("campaign", "campaign.cmd_campaign", "campaign", "Mission Log (2.3.1, 12.2)"),
+    (
+        "campaign",
+        "campaign.cmd_campaign",
+        "campaign | campaign between | campaign company [--out=<file>] [--md=<file>]",
+        "Mission Log (2.3.1); the Between Mission Sequence and the company for the next mission (12.2)",
+    ),
     (
         "vehicle",
         "vehicles.cmd_vehicle",

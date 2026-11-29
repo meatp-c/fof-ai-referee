@@ -1045,10 +1045,7 @@ def _order_move(s, ctx):
         ctx.action_id == "4.2.2a"
         and plain not in (True, *YES_WORDS)
         and infiltrate_possible(s, ctx.recipient, target_card)
-        and not state.card(s, target_card).get(
-            "staging"
-        )  # L651: no Exposed marker in the Staging Area, nothing to gain
-    ):
+    ):  # also into the Staging Area: a Move from the map to it marks the unit Exposed (2.5 A, 5.1.3; K66, L677)
         # a Move where an Infiltrate would be possible is never better (a failed attempt is the same Move)
         raise rules.Violation(
             f"{ctx.target_name} could infiltrate to {target_card} (VOF on the origin or destination card) [RULE 5.1.4 p.32]: "
@@ -1387,11 +1384,12 @@ def _check_flip_to_front(s, ctx):
     if not state.fire_team_side(ctx.recipient) or state.pinned(ctx.recipient):
         raise rules.Violation(f"{ctx.target_name} must be Unpinned on its Fire Team side [RULE 4.2.3f p.24]")
     m = combat.ammo(ctx.recipient)
-    if ctx.recipient.get("ooa_flip") and m and not m.get("points") and ctx.o.get("--ooa-flip") != "yes":
-        # [open U45] on the Fire Team side only because Out of Ammo (7.18.2): the front side would have no ammo;
-        # resupply (7.18.3) undoes the flip. Allowed only on purpose with --ooa-flip=yes.
+    if m and not m.get("points") and ctx.o.get("--ooa-flip") != "yes":
+        # [open U45] a weapons team with 0 ammo belongs on its Fire Team side (7.18.2): the front side would have no
+        # ammo; resupply (7.18.3) undoes the flip. This also holds after a HIT on the Fire Team side cleared the
+        # ooa_flip mark (L670). Allowed only on purpose with --ooa-flip=yes.
         raise rules.Violation(
-            f"{ctx.target_name} is on its Fire Team side only because it is Out of Ammo (7.18.2); resupply it (7.18.3) "
+            f"{ctx.target_name} is on its Fire Team side and Out of Ammo (7.18.2); resupply it (7.18.3) "
             f"instead, the front side would have 0 ammo. Deliberately anyway: --ooa-flip=yes [open U45]"
         )
 
@@ -1464,7 +1462,9 @@ def _order_supplement_squad(s, ctx):
     q["steps"] = state.steps(q) + 1
     # the team leaves play through remove_from_play (radio to the squad, Casualties/Assets onto the card)
     combat.remove_from_play(s, ctx.target_name, ctx.prot, f"joins {sq} [4.2.3h p.24]", successor=sq)
-    ctx.prot.append(f"{sq} up to {q['steps']} steps (check experience on the Multi-Step Chart)")
+    # rules forum: Supplement only flips the squad and removes the team; the squad keeps its experience level, only
+    # Reconstitute (6.5.2) and the between-mission rebuild (12.6) set a new level
+    ctx.prot.append(f"{sq} up to {q['steps']} steps, experience stays {q.get('experience') or '-'} [4.2.3h, K65]")
 
 
 def _check_reconstitute_squad(s, ctx):
@@ -1562,6 +1562,11 @@ def _order_concentrate_fire(s, ctx):
     """Order handler for: action_id == '4.2.4b'"""
     if not fire.is_firing(ctx.recipient):
         raise rules.Violation(f"{ctx.target_name} is not firing [RULE 4.2.4b p.25]")
+    if fire.current_vof_rating(ctx.recipient, False) == "G":
+        # Weapons Capability Chart: Mortar Team, light Rocket Launcher/RCL, grenade launchers: 'Concentrate Fire? No'
+        raise rules.Violation(
+            f"{ctx.target_name} (G! VOF, PDF only) cannot Concentrate Fire [Weapons Capability Chart: Mortar Team, light RL/RCL: No]"
+        )
     target_card = fire.effective_fire_target(s, ctx.target_name)
     if ctx.o.get("--target") and ctx.o["--target"] != target_card:  # L643: no silent swap to the card it fires at
         raise rules.Violation(

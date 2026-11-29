@@ -211,7 +211,7 @@ def test_l642_retreat_may_end_under_a_cover_marker(board, monkeypatch):
     monkeypatch.setattr(briefing, "print_board", lambda prot, s: None)
     s = board
     s.update(phase="3.5.2", mission="x")
-    s["cards"]["12"]["cover"] = [{"id": "C1", "type": "Light Building", "value": -1}]
+    s["cards"]["12"]["cover"] = [{"id": "C1", "type": "Light Building", "value": 1}]
     s["units"]["E1"] = unit("33", side="Enemy", target="22")
     s["units"]["PT"] = unit("22", type="Paralyzed Team", steps=1, vof=None)
     phase.cmd_retreat(s, ["PT", "12", "--area=C1"])

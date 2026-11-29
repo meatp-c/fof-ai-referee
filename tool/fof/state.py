@@ -247,10 +247,25 @@ def pdf_pairs(s: GameState) -> set[tuple[str, str]]:
     return pdf
 
 
+def _touching(s, a, b):
+    """Cards that share an edge or a corner, so one PDF marker lies on the edge of both."""
+    ca, cb = s["cards"].get(a, {}), s["cards"].get(b, {})
+    if None in (ca.get("row"), ca.get("column"), cb.get("row"), cb.get("column")):
+        return False
+    return max(abs(ca["row"] - cb["row"]), abs(ca["column"] - cb["column"])) == 1
+
+
+def pdf_shared(s, a, b):
+    """One PDF marker serves both directions between a and b (adjacent cards, 6.3.1)."""
+    return _touching(s, a, b)
+
+
 def mutual_pdfs(s):
-    """Pairs of cards whose units fire at each other along a PDF (V16)."""
+    """Pairs of adjacent cards whose units fire at each other along a PDF (V16). The marker lies on the edge of the
+    firing card [6.3.1], so only adjacent cards share one double-headed marker; with a card in between each side keeps
+    its own single-arrow marker (L664)."""
     pdf = pdf_pairs(s)
-    return {tuple(sorted(p)) for p in pdf if (p[1], p[0]) in pdf}
+    return {tuple(sorted(p)) for p in pdf if (p[1], p[0]) in pdf and _touching(s, *p)}
 
 
 def sniper_vof_cards(s):
@@ -272,6 +287,8 @@ def marker_changes(old, new):
 
     a, b = marker_summary(old), marker_summary(new)
     lines = []
+    keep_weaker = "options" in new and option(new, "U46_weaker_vof_marker_stays")
+    keep_old, keep_new = (underlying_vof(old), underlying_vof(new)) if keep_weaker else ({}, {})
     ma, mb = mutual_pdfs(old), mutual_pdfs(new)
     for x, y in sorted(mb - ma):
         lines.append(f"PDF {x} and {y} fire at each other: turn the PDF marker to the double-arrow side [6.3.1, V16]")
@@ -304,6 +321,16 @@ def marker_changes(old, new):
                 lines.append(f"{k}: remove the VOF marker{where} ({name(x)})")
             elif x is None:
                 lines.append(f"{k}: VOF marker{where} {name(y)}" + (" [6.2.1b]" if where else ""))
+            elif not where and keep_weaker and x in keep_new.get(k, {}):
+                # U46 (V49): the old source still fires, its marker stays and the stronger one is added
+                lines.append(
+                    f"{k}: add the VOF marker {name(y)} next to {name(x)}, which stays (its source still fires)"
+                )
+            elif not where and keep_weaker and y in keep_old.get(k, {}):
+                # U46 (V49): the weaker marker already lies there, only the stronger one goes
+                lines.append(
+                    f"{k}: remove the VOF marker {name(x)}; {name(y)} now counts (its marker stays, place it if missing)"
+                )
             else:
                 how = "flip the marker" if vof_marker_flip(name(x), name(y)) else "swap the marker"
                 lines.append(f"{k}: VOF marker{where} {name(x)} becomes {name(y)} ({how}){rule}")

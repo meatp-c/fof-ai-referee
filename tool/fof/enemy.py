@@ -691,6 +691,11 @@ def prepare_enemy_check(s, prot):
                 prot.append(f"{n}: Leader alone on {e['card']}, flipped to Fire Team side [8.9 p.67]")
     enemies = [n for n, e in s["units"].items() if e["side"] == "Enemy"]
     tanks = [n for n in enemies if s["units"][n].get("vehicle")]
+    riders = [n for n in enemies if s["units"][n].get("on_board")]
+    if riders:
+        # [Naktong M4 MSR 2] 'Units in the trucks ... take no actions (including those from Events)'
+        enemies = [n for n in enemies if n not in riders]
+        prot.append(f"no Activity Check for {', '.join(riders)} (mounted in a truck) [Naktong M4 MSR 2]")
     if tanks:
         # [Naktong CSR 9 p.14] 'They take no actions during the Enemy Action Phase (except to Shift and Cease fire in
         # line with other units on their card)'

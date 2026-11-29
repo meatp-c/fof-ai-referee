@@ -193,7 +193,7 @@ def test_l639_no_map_extension_beyond_one_card_at_limited_visibility():
 
     from fof import contact
 
-    src = inspect.getsource(contact._place_in_direction)
+    src = inspect.getsource(contact._scan_direction)  # the walk moved there with L680
     assert 'd > 1 and s.get("sight") == "limited"' in src
 
 

@@ -270,7 +270,8 @@ def _enter_3_7_2(s, prot):
 
 def _enter_3_7_3(s, prot):
     for n, e in s["units"].items():
-        if state.pinned(e) and fire.vof_against(s, e["card"], e["side"]) is None:
+        # a Grenade VOF marker on the unit's stack is a VOF marker too (3.7.3 'not under a VOF marker')
+        if state.pinned(e) and fire.vof_against(s, e["card"], e["side"]) is None and not e.get("grenade"):
             e["status"].remove(rules.PINNED)
             prot.append(
                 f"{n}: remove Pinned marker (no VOF on {e['card']}); if the unit fires, its VOF becomes Basic again [3.7.3]"
@@ -675,7 +676,8 @@ def must_retreat(s, e):
 
 
 def retreat_cards(s, e):
-    """[RULE 3.5.2 p.16] One card towards the own edge: first cards without VOF, then the best C&C value. Returns the ties."""
+    """[RULE 3.5.2 p.16] One card towards the own edge: first cards without VOF, then the best Cover & Concealment
+    value (terrain C&C plus the best free Cover marker, K34). Returns the ties."""
     cur = state.card(s, e["card"])
     step = -1 if e["side"] == "US" else 1
     cands = [
@@ -688,8 +690,13 @@ def retreat_cards(s, e):
     if not cands:
         return []
     free = [k for k in cands if not fire.vof_against(s, k, e["side"])] or cands
-    best = max(state.card(s, k).get("cc", 0) for k in free)
-    return sorted(k for k in free if state.card(s, k).get("cc", 0) == best)
+
+    def cover_value(k):  # terrain C&C plus the best free Cover marker, as for Fall Back (K34, L678)
+        markers = [cv["value"] for cv in state.free_cover(s, k, side=e["side"], steps=state.steps(e))]
+        return (state.card(s, k).get("cc") or 0) + (max(markers) if markers else 0)
+
+    best = max(cover_value(k) for k in free)
+    return sorted(k for k in free if cover_value(k) == best)
 
 
 def cmd_retreat(s, args):
@@ -697,7 +704,7 @@ def cmd_retreat(s, args):
     if s["phase"] != "3.5.2":
         raise rules.Violation(f"Retreat only in 3.5.2, currently {s['phase']} [RULE 3.5.2 p.16]")
     rules.need(args, 1, 'retreat "<unit>" [<card>] [--area=<cover>]')
-    area = next((a.split("=", 1)[1] for a in args if a.startswith("--area=")), "open")
+    area = next((a.split("=", 1)[1] for a in args if a.startswith("--area=")), None)
     args = [a for a in args if not a.startswith("--")]
     n = args[0]
     e = state.unit(s, n)
@@ -721,6 +728,19 @@ def cmd_retreat(s, args):
         raise rules.Violation(
             f"{n} must retreat to {' or '.join(best)} (priority: no VOF, then best C&C) [RULE 3.5.2 p.16]"
         )
+    if area is None:
+        area = "open"
+        if e["side"] == "US" and not state.card(s, target).get("staging"):
+            # E181: the destination is chosen by the best C&C and Cover markers count for it (K34), so the team ends
+            # under a Cover marker of that card if one is free; several markers: random by R# (L671)
+            free = [cv["id"] for cv in state.free_cover(s, target, "US", steps=state.steps(e))]
+            if len(free) > 1:
+                raise rules.Violation(
+                    f"{n}: {target} has the Cover markers {', '.join(free)}: random choice by R# (column {len(free)}), "
+                    f'then fof.py retreat "{n}" {target} --area=<id> (or --area=open) [RULE 3.5.2 p.16, E181]'
+                )
+            if free:
+                area = free[0]
     prot = []
     origin = e["card"]
     if e["type"] == "Litter Team" and not e.get("carries_casualties"):
@@ -735,7 +755,7 @@ def cmd_retreat(s, args):
     if e["side"] == "US":
         commands.move_unit(
             s, n, target, area, exposed=True, prot=prot
-        )  # 3.5.2 names no area; mission rules may put it under cover
+        )  # 3.5.2 names no area; E181 puts the team under a free Cover marker of the destination card
     else:
         enemy.move_enemy(s, n, target, prot, cover=False, how="retreats", rule="3.5.2")
     note = fire.update_activity(s)  # the VOF the team left behind may have been the second occupied card under fire

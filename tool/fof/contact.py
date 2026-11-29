@@ -109,6 +109,9 @@ def cmd_pc(s, args):
         return None
     if not args:
         return pc_overview(s)
+    if args[0] == "options":
+        rules.need(args, 2, "pc options <card>")
+        return pc_options(s, args[1])
     if args[0] not in ("contact", "clear"):
         return pc_draw_info(s, args[0])
     if args[0] == "clear":
@@ -126,6 +129,93 @@ def pc_overview(s):
         "PC markers with friendly units: "
         + (", ".join(f"{k} (PC {s['cards'][k]['pc']})" for k in open_) if open_ else "none")
     )
+
+
+def _pc_table(s, c):
+    """(package table, counter-attack list in use) for the PC marker on card c [8.3, Normandy M1 MSR 1]."""
+    tab = s.get("package_table", {}).get("PC " + c["pc"], {})
+    counter = bool(
+        s.get("counterattack")
+        and c["pc"] == "A"
+        and s.get("package_table_counterattack")
+        and state.option(s, "U28_counterattack_all_pc_a")
+    )
+    return (s["package_table_counterattack"]["PC A"] if counter else tab), counter
+
+
+def pc_options(s, card_id):
+    """pc options <card>: for every package of the PC column whether it can be placed from this card and where, per
+    direction, with the reason for every card that is not valid. Check them all first, then draw only among the
+    placeable ones (E94) [8.4.1-8.4.5]. Read-only (L680)."""
+    c = state.card(s, card_id)
+    if c.get("pc") not in ("A", "B", "C"):
+        raise rules.Violation(f"{card_id} has no face-up PC marker")
+    tab, _ = _pc_table(s, c)
+    rt = direction_table(s, card_id)
+    dirs = list(dict.fromkeys(v for b, v in rt.items() if b != "column"))
+    print(f"Placement from {card_id}, package by package (nothing is booked):")
+    placeable = []
+    for p, band in tab.items():
+        if p not in s["packages"]:
+            continue
+        pk = package_for_pc(s["packages"][p], c["pc"])
+        head = f"- package {p} (R# {band}) {pk['name']}"
+        if not package_available(s, p):
+            print(f"{head}: NOT placeable, counters in use [8.3 p.62]")
+            continue
+
+        def directed(units):
+            return [u for u in units if u.get("place") in ("max", "close", "max_los", "r") and not u.get("optional_r")]
+
+        choices = [directed(opt) for opt in (pk.get("choice") or {}).values()]
+        own = directed(package_units(pk)) or [u for opt in choices for u in opt]
+        if not own or not dirs:
+            print(f"{head}: placeable, no direction needed")
+            placeable.append(f"R# {band} = package {p}")
+            continue
+        kinds = {}
+        for u in own:
+            name = u.get("unit") or "/".join(u.get("unit_choice") or []) or u.get("type_name") or "unit"
+            kinds.setdefault((name, u["place"]), u)
+        rows, valid = [], set()
+        for (uname, place_), u in kinds.items():
+            for variant in ("close", "max") if place_ == "r" else (place_,):
+                uu = dict(u, place=variant)
+                hi = 3 if _is_spotter(uu) else range_of(uu)
+                label = f"{uname}, {PLACE_WORD.get(variant, 'Max LOS')}: " if len(kinds) > 1 or place_ == "r" else ""
+                for d in dirs:
+                    cands, missing, reasons = _scan_direction(s, uu, card_id, d, hi, pk)
+                    if missing and (variant == "close" or not cands or state.option(s, "U19_extend_to_range")):
+                        valid.add(d)
+                        rows.append(
+                            f"    {label}{d}: new card row {missing[0]} column {missing[1]} (map extension) [8.4.5]"
+                        )
+                    elif cands:
+                        valid.add(d)
+                        rows.append(f"    {label}{d}: card {cands[-1]}")
+                    else:
+                        rows.append(f"    {label}{d}: none ({'; '.join(reasons) or 'no card in range'})")
+        # each unit draws its own direction, a Human Wave may share one; a package with a choice needs the smaller set
+        needed = 1 if pk.get("human_wave") else (max(1, min(len(x) for x in choices)) if choices else len(own))
+        if len(valid) >= needed:
+            print(f"{head}: placeable")
+            placeable.append(f"R# {band} = package {p}")
+        elif valid:
+            print(f"{head}: NOT placeable, {needed} different directions needed, {len(valid)} valid [8.4.3 p.64]")
+        else:
+            print(f"{head}: NOT placeable")
+        for r in rows:
+            print(r)
+    if placeable:
+        print(
+            f"Draw only among: {'; '.join(placeable)}; any other R#: draw again [8.4.3 p.64, E94]. "
+            "Direction: redraw one that is listed as 'none'."
+        )
+    else:
+        print(
+            f"No package can be placed from {card_id}: the PC marker is discarded without contact, "
+            f"fof.py pc clear {card_id} [8.4.3 p.64]"
+        )
 
 
 def pc_draw_info(s, card_id):
@@ -159,14 +249,8 @@ def pc_draw_info(s, card_id):
         )
         + " [8.2.4, Charts 1]"
     )
-    tab = s.get("package_table", {}).get("PC " + c["pc"], {})
-    if (
-        s.get("counterattack")
-        and c["pc"] == "A"
-        and s.get("package_table_counterattack")
-        and state.option(s, "U28_counterattack_all_pc_a")
-    ):
-        tab = s["package_table_counterattack"]["PC A"]
+    tab, counter = _pc_table(s, c)
+    if counter:
         print(
             "Counter-attack active: PC A uses the Counter-Attack list"
             + state.open_reading(s, "U28_counterattack_all_pc_a")
@@ -183,12 +267,16 @@ def pc_draw_info(s, card_id):
         )
     )
     if state.is_campaign(s):
-        rt = s.get("direction_table", {})
+        rt = direction_table(s, card_id)
         print(
             f"Package that cannot be placed: draw again (8.3 p.63, Normandy p.19; E6); if none can be placed, no contact. Direction per unit on the friendly card: R# column {rt.get('column', 8)}: "
             + ", ".join(f"{b} {v}" for b, v in rt.items() if b != "column")
             + " [8.4.2 p.63]. Then fof.py pc contact <card> <package> --direction=.. (the tool names any further inputs)"
         )
+        try:
+            pc_options(s, card_id)
+        except Exception as exc:  # the overview is a convenience: never let it break the draw instructions
+            print(f"Note: placement overview not available ({type(exc).__name__}: {exc}); use pc contact as usual")
     elif state.company(s):
         print(
             "Occupied package drawn: ignore the draw and choose from the placeable packages (E6, FM1 p.48); if none can be placed, no contact. Squad type (A or A/S) at random [FM1 p.48]."
@@ -621,6 +709,11 @@ def check_placement(s, u, k, card_id, pk):
     """Placement restrictions 8.4.3 for a package unit on card k (trigger card_id)."""
     if state.units_on(s, k, "Enemy") and not u.get("_same_card_ok"):
         return f"{k}: enemies already there (8.4.3 'Other Enemy Units')"
+    if u.get("vehicle"):
+        from . import vehicles  # local: vehicles imports contact
+
+        if vehicles.traffic(s, k) is False:
+            return f"{k}: vehicles may not enter this terrain (NO), no vehicle placed there [5.2.4]"
     without_pb = (u.get("cover") in rules.STRUCTURES) or state.is_mortar(u)
     no_pdf = u.get("place") == "max_los" or not pk.get("place_vof", True) or not u.get("vof_rating")
     if k != card_id and state.units_on(s, k, "US") and not without_pb and not no_pdf:
@@ -825,9 +918,14 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
         e["missions"] = (var or {}).get("missions", 2) - 1  # [E19] the automatic first mission counts
         e["card_sequence"] = (var or {}).get("card_sequence", 3)
         e["fm_value"] = (var or {}).get("value", -3)
-        s.setdefault("enemy_target", {})[t] = card_id
-        # [RULE 8.10 p.68 'and Target marker if applicable as per 7.16.5']: announce the marker on the board too
-        prot.append(f"Place the enemy Target marker ({t}) on {card_id} [8.10 p.68, 7.16.5]")
+        old_target = s.setdefault("enemy_target", {}).get(t)
+        s["enemy_target"][t] = card_id
+        # [RULE 8.10 p.68 'and Target marker if applicable as per 7.16.5']: announce the marker on the board too;
+        # one marker per firing unit: a second package of the same type moves it (L673)
+        if old_target and old_target != card_id:
+            prot.append(f"Move the enemy Target marker ({t}) from {old_target} to {card_id} [8.10 p.68, 7.16.5]")
+        else:
+            prot.append(f"Place the enemy Target marker ({t}) on {card_id} [8.10 p.68, 7.16.5]")
     if u.get("infiltration"):
         # base 2 cards adjusted for Experience (4.2: Veteran +1, Green -1); source per campaign
         # (Normandy CSR 6 p.14, Naktong CSR 3 p.13: 'drawing two cards (adjusted for Experience)')
@@ -853,6 +951,10 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
     if u.get("exposed"):
         commands.mark(e, rules.EXPOSED)
         prot.append(f"{t}: Exposed, without cover [8.3, mission package table 'out of cover, marked Exposed']")
+    elif pk.get("human_wave") and u.get("type") == "HQ":
+        # [E166] the Leader joins a squad that is out of cover and Exposed, so it is Exposed as well
+        commands.mark(e, rules.EXPOSED)
+        prot.append(f"{t}: Exposed with its Human Wave squad [8.14, mission package table, E166]")
     return e
 
 
@@ -874,7 +976,9 @@ def package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
     """Place PDF/VOF of a placed unit [8.3, 8.4.3]: Place VOF No, Deep Bunker, forbidden position, the G! opening Grenade
     Attack, or fire at the trigger card. False if the weapon jammed (the unit left play)."""
     # Place PDF/VOF
-    if not pk.get("place_vof", True):
+    if not e.get("vof_rating") and e.get("vehicle"):
+        pass  # a vehicle without a VOF (truck) never fires; its passengers do [10.8.1]
+    elif not pk.get("place_vof", True):
         e["no_fire_until_clean_up"] = True
         prot.append(f"{fname}: Place PDF/VOF No, opens fire only in Clean Up [8.3 p.63]")
     elif e.get("deep_bunker"):  # no VOF and no target until it leaves the Deep Bunker
@@ -923,7 +1027,7 @@ def package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
 
 def contact_place_units(s, c, units, card_id, o, package, pk, places, prot, trigger, var):
     """Part of pc_contact_campaign (extracted)."""
-    new_units, cid_before = [], {}
+    new_units, cid_before, names = [], {}, []
     building_list = options.list_option(o, "--building")
     for idx, (u, place) in enumerate(zip(units, places)):
         t = u["type_name"]
@@ -932,6 +1036,11 @@ def contact_place_units(s, c, units, card_id, o, package, pk, places, prot, trig
         e = package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot)
         fname = commands.new_name(s, t, reuse_removed=True)
         s["units"][fname] = e
+        names.append(fname)
+        if u.get("mounted") and idx:
+            e["on_board"] = names[idx - 1]  # [Naktong M4 package 8] squad mounted in the truck before it
+            e["area"] = "open"
+            prot.append(f"{fname} is mounted in {names[idx - 1]} [10.8.1]")
         package_structure(s, e, fname, cid, place, card_id, prot)
         prot.append(
             f"Enemy {fname} ({t}, VOF {e['vof_rating']}, {e['steps']} step(s)"
@@ -1020,16 +1129,17 @@ def _joined_place(units, idx, u, card_id, places, o):
 
 
 def _given_place(s, u, k, card_id, dir_name, hi):
-    """Check a card named with --place. Returns True for a Point Blank placement on the trigger card [8.4.3 p.64]."""
+    """Check a card named with --place. Never True: a package with a direction is not placed on the trigger card
+    [RULE 8.4.1 p.63 'Packages with a distance of "Max LOS" or "Max LOS/Range" cannot be placed at Point Blank
+    range'; rules forum: Close Range means Close, not Point Blank] (L672, replaces the fallback of 28.09.2026)."""
     m = u["place"]
     state.card(s, k)
-    if k == card_id and m != "close":
-        # Point Blank placement on the trigger card if no card in the direction is valid
-        if _is_spotter(u) or u.get("cover") in rules.STRUCTURES or state.is_mortar(u):
-            raise rules.Violation(
-                f"{u['unit']}: Point Blank placement on {card_id} not possible (spotter/structure/mortar) [8.4.3]"
-            )
-        return True
+    if k == card_id:
+        raise rules.Violation(
+            f"{u['unit']}: no Point Blank placement on the trigger card {card_id}: Max LOS, Max LOS/Range and Close "
+            "Range packages are never placed at Point Blank; redraw the direction, if none is possible the package "
+            "[RULE 8.4.1 p.63, 8.4.3 p.64]"
+        )
     if (
         geometry.direction(s, card_id, k) != DIRECTION[dir_name]
         or geometry.distance(s, card_id, k) > hi
@@ -1040,17 +1150,22 @@ def _given_place(s, u, k, card_id, dir_name, hi):
     return False
 
 
-def _place_in_direction(s, u, card_id, dir_name, hi, pk):
-    """The farthest valid card in the direction (Close Range: the adjacent one) [8.4.2, 8.4.3]; a missing card that
-    could have LOS asks for a map extension [8.4.5]."""
+def _scan_direction(s, u, card_id, dir_name, hi, pk):
+    """Walk the cards of one direction from the trigger card [8.4.2, 8.4.3]. Returns (candidates, missing, reasons):
+    the valid cards in order, the (row, column) of a card a map extension could add [8.4.5], and for every other card
+    the reason it is not valid (L680)."""
     m = u["place"]
-    candidates, missing = [], None
+    candidates, missing, reasons = [], None, []
     dr, dc = DIRECTION[dir_name]
     trigger_card = state.card(s, card_id)
     us_height = geometry.card_height_bonus(s, card_id, "US")
-    los_ok, last = True, card_id  # LOS still open up to the last existing card?
+    no_pdf = not pk.get("place_vof", True) and not _is_spotter(u)
+    # LOS still open up to the last existing card? A package without PDF needs the trigger's view: out of its own
+    # Incoming/Smoke there is none, so no card is added for it either (K70)
+    los_ok, last = not (no_pdf and geometry.blocks_los(trigger_card, False, s)), card_id
     for d in [1] if m == "close" else range(1, hi + 1):
-        place_id = geometry.card_at(s, trigger_card["row"] + dr * d, trigger_card["column"] + dc * d)
+        row, col = trigger_card["row"] + dr * d, trigger_card["column"] + dc * d
+        place_id = geometry.card_at(s, row, col)
         if place_id is None:
             # extension only if a new card there could have LOS: chain so far in LOS and
             # (reading a: always, Hill possible) or (reading b: the last card lets LOS pass through it) [8.4.5, U19]
@@ -1064,18 +1179,38 @@ def _place_in_direction(s, u, card_id, dir_name, hi, pk):
                     or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False
                 )
             ):
-                missing = (trigger_card["row"] + dr * d, trigger_card["column"] + dc * d)
+                missing = (row, col)
+            else:
+                reasons.append(f"row {row} column {col}: no card, no map extension (LOS does not reach it)")
             break
         last = place_id
-        los_ok = geometry.los(s, place_id, card_id, hb=us_height)[0]
-        if not los_ok and not pk.get("place_vof", True) and not _is_spotter(u):
+        if no_pdf:
             # [RULE 8.4.3 p.63 'Max LOS for these units refers to the LOS of the triggering unit', 5.4]
-            # a package without PDF counts the trigger's view INTO the card (Incoming/Smoke only block the view out)
-            los_ok = geometry.los(s, card_id, place_id, ha=us_height)[0]
-        if not los_ok and d > 1:
-            break
-        if los_ok and not check_placement(s, u, place_id, card_id, pk) and not state.card(s, place_id).get("staging"):
+            # a package without PDF counts only the trigger's view: INTO a card with Incoming/Smoke it sees, out of
+            # its own smoked card it does not, so there is no valid card (rules forum, K70; L676)
+            los_ok, why = geometry.los(s, card_id, place_id, ha=us_height)
+        else:
+            los_ok, why = geometry.los(s, place_id, card_id, hb=us_height)
+        if not los_ok:
+            reasons.append(f"{place_id}: no LOS ({why})")
+            if d > 1:
+                break
+            continue
+        reason = check_placement(s, u, place_id, card_id, pk)
+        if reason:
+            reasons.append(reason)
+        elif state.card(s, place_id).get("staging"):
+            reasons.append(f"{place_id}: Staging Area")
+        else:
             candidates.append(place_id)
+    return candidates, missing, reasons
+
+
+def _place_in_direction(s, u, card_id, dir_name, hi, pk):
+    """The farthest valid card in the direction (Close Range: the adjacent one) [8.4.2, 8.4.3]; a missing card that
+    could have LOS asks for a map extension [8.4.5]."""
+    m = u["place"]
+    candidates, missing, reasons = _scan_direction(s, u, card_id, dir_name, hi, pk)
     if missing and (m == "close" or not candidates or state.option(s, "U19_extend_to_range")):
         raise rules.Violation(
             f"Direction {dir_name}: card row {missing[0]} column {missing[1]} missing; draw a terrain card and fof.py extend {missing[0]} {missing[1]} <type>, then repeat the contact"
@@ -1084,12 +1219,27 @@ def _place_in_direction(s, u, card_id, dir_name, hi, pk):
         )
     if not candidates:
         raise rules.Violation(
-            f"Direction {dir_name}: no valid card (LOS/range/8.4.3); redraw the direction, if none is possible, redraw the package [8.4.3 p.64]"
+            f"Direction {dir_name}: no valid card (LOS/range/8.4.3): {'; '.join(reasons) or 'no card in range'}. "
+            "Redraw the direction, if none is possible, redraw the package [8.4.3 p.64]"
         )
     return candidates[-1]
 
 
 PLACE_WORD = {"close": "Close Range", "max": "Max LOS/Range"}
+
+
+def direction_table(s, card_id):
+    """The direction table for a trigger card: one table, or one per column band (by_column: {"1": {..}, "2-3": {..}})
+    [8.4.2, Naktong M4 'Unit Placement' by column]."""
+    rt = s.get("direction_table", {})
+    if "by_column" not in rt:
+        return rt
+    col = state.card(s, card_id)["column"]
+    for band, tab in rt["by_column"].items():
+        lo, _, hi = band.partition("-")
+        if int(lo) <= col <= int(hi or lo):
+            return {"column": rt.get("column", 5), **tab}
+    return {"column": rt.get("column", 5)}
 
 
 def contact_choose_places(s, own, units, card_id, o, pk, places, place_list, prot, direction_list, rt):
@@ -1274,7 +1424,7 @@ def package_counter_types(s, package, o, units, prot):
     for u, t in zip(units, types_):
         u.update(u.get("variants", {}).get(t, {}))
         u["type_name"] = t
-        if u.get("vof_rating", "x") is None and u["type"] not in ("Spotter", "HQ"):
+        if u.get("vof_rating", "x") is None and u["type"] not in ("Spotter", "HQ") and not u.get("no_vof"):
             known = (s.get("counter_vof") or {}).get(t)
             if known:
                 u["vof_rating"] = known
@@ -1317,7 +1467,7 @@ def package_places(s, units, card_id, o, pk, prot):
         raise rules.Violation(
             "Duplicate direction: redraw (FM2 p.10, 8.4.3 'Redraw if an invalid Direction is chosen')"
         )
-    rt = s.get("direction_table", {})
+    rt = direction_table(s, card_id)
     contact_choose_places(s, own, units, card_id, o, pk, places, place_list, prot, direction_list, rt)
     return places
 

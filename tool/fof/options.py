@@ -56,6 +56,10 @@ KNOWN_OPTIONS = frozenset(
         "--grenade",
         "--free",
         "--reason",
+        "--route",  # [Naktong M4 MSR 1/2] random tie of the exit route (L666)
+        "--out",  # campaign company: JSON record of the company for the next mission (L682)
+        "--md",  # campaign company: Markdown summary of the between-mission bookings (L682)
+        "--draw",  # sequence: take the R# from the action card data (L681)
         "--hill",
         "--vehicles",
         "--elevation",

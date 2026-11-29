@@ -219,6 +219,12 @@ def at_capable(e):
     return bool(weapon(e)) and shots_left(e) > 0 and e["type"] not in ("Paralyzed Team", "Litter Team")
 
 
+def exposed_no_fire(e):
+    """[RULE 7.4 p.54] H VOF rocket launchers/RCL 'cannot fire at all when marked with an Exposed marker': no AT Fire
+    and no Reaction Fire either (L667)."""
+    return e.get("vof_rating") == "H" and weapon(e) in fire.RCL_WEAPONS and rules.EXPOSED in (e.get("status") or [])
+
+
 def use_shot(s, n, e, prot):
     w = weapon(e)
     if w == "Panzerfaust" and not e.get("at_weapon"):
@@ -431,7 +437,7 @@ def reaction_shooters(s, target):
     target_unit = s["units"][target]
     out = []
     for n, e in s["units"].items():
-        if e["side"] == target_unit["side"] or not at_capable(e) or moved_fired(e):
+        if e["side"] == target_unit["side"] or not at_capable(e) or moved_fired(e) or exposed_no_fire(e):
             continue
         if e.get("card") not in s["cards"] or line_of_fire(s, e, target_unit["card"]) is None:
             continue
@@ -834,6 +840,8 @@ def advance(s, prot):
             do_move(s, n, step["card"], step["area"], prot)
         elif kind == "tankmove":
             tank_move_step(s, n, step, action, prot)
+        elif kind == "tankexit":
+            tank_exit_step(s, n, action, prot)
         elif kind == "react":
             queue_reactions(s, n, prot)
         elif kind == "fire":
@@ -941,8 +949,8 @@ def _enemy_base(s):
         if e["side"] == "Enemy"
         and activated(e)
         and not moved_fired(e)
-        and at_capable(e)
-        and (vehicle_targets(s, n) or (is_vehicle(e) and tank_priorities(s)))  # tanks act on their priority list
+        and (at_capable(e) or (is_vehicle(e) and vehicle_exit(s)))  # MSR 2: trucks only move
+        and ((is_vehicle(e) and tank_priorities(s)) or vehicle_targets(s, n))  # tanks act on their priority list
     ]
 
 
@@ -1195,6 +1203,8 @@ def vehicle_fire(s, rest, o):
         raise rules.Violation(f"{target} is not an opposing vehicle")
     if not at_capable(e):
         raise rules.Violation(f"{n} has no AT weapon with shots left")
+    if exposed_no_fire(e):
+        raise rules.Violation(f"{n}: H VOF RCL marked Exposed cannot fire at all [RULE 7.4 p.54]")
     action = st["action"]
     if action.get("moved") and chart_line(weapon(e))[4] is None:
         raise rules.Violation(f"{n} has no Move & Fire capability: no AT Fire after moving [10.5.2 D]")
@@ -1387,6 +1397,11 @@ def vehicle_react(s, rest, o):
     if rest[0].lower() not in ("pass", "none"):
         rules.need(rest, 2, usage)
     w = window_live(s)
+    if not w and rest[0].lower() in ("pass", "none") and st.get("action"):
+        # L667: the window lapsed because its last shooter became ineligible; pass lets the plan run on
+        prot = ["No Reaction Fire window left (no eligible shooter) [10.5.4]"]
+        resume(s, prot)
+        return prot
     if not w:
         raise rules.Violation(
             "No Reaction Fire window is open: US units react only when an opposing vehicle acts in their LOS and range [10.5.4]"
@@ -1478,6 +1493,8 @@ def enemy_tank_action(s, st, n, o):
     and Move & Fire as soon as priority 1 applies); 4 Concentrate Fire on a US LMG/HMG under its VOF; else no action."""
     e = s["units"][n]
     prot = []
+    if vehicle_exit(s) and not at_capable(e):
+        return _exit_action(s, st, n, o, "MSR 2")  # truck: path of least resistance off the bottom
     targets = vehicle_targets(s, n)
     if targets:
         t = text_opt(o, "--target", "--target=<vehicle>")
@@ -1503,8 +1520,8 @@ def enemy_tank_action(s, st, n, o):
         (2, lambda x: x.get("at_weapon") in AT_TEAM_WEAPONS, "Bazooka/RCL team"),
         (4, lambda x: (combat.ammo(x) or {}).get("type") == "MG", "LMG/HMG"),
     ):
-        if prio == 4 and tank_better_cards(s, n)[1]:
-            break  # priority 3 comes first
+        if prio == 4 and (vehicle_exit(s) or tank_better_cards(s, n)[1]):
+            break  # priority 3 comes first; the exit variant has no priority 4
         cands = tank_cf_targets(s, n, pred)
         if not cands:
             continue
@@ -1532,6 +1549,8 @@ def enemy_tank_action(s, st, n, o):
         ]
         st["next"] = "Enemy"  # acting side; end_action hands over to the US side
         return [f"{n}: priority {prio}, Concentrate Fire action [MSR 3, 10.5.2 B]"]
+    if vehicle_exit(s):
+        return _exit_action(s, st, n, o, "MSR 1")
     dist, best = tank_better_cards(s, n)
     if best:
         k = text_opt(o, "--target", "--target=<card>")
@@ -1566,11 +1585,97 @@ def enemy_tank_action(s, st, n, o):
     return prot
 
 
+def vehicle_exit(s):
+    """Mission rule: enemy vehicles move towards and off the bottom of the map (special_rules.vehicle_exit)."""
+    return (s.get("special_rules") or {}).get("vehicle_exit")
+
+
+def _exit_rank(s, k):
+    """Least VOF first (no VOF best, then the weakest marker), regular terrain before SLOW [Naktong M4 MSR 1]."""
+    v = fire.vof_against(s, k, "Enemy")
+    return (v[1] if v else 99, traffic(s, k) != "SLOW")  # higher is better: weaker VOF, regular terrain
+
+
+def exit_route(s, n, route):
+    """The cards of the exit move: one row down per card (straight or diagonal) on the card with the least VOF, regular
+    before SLOW; a SLOW card ends the move; from the bottom row the vehicle leaves the map ('EXIT'). Ties are drawn:
+    route = the cards already chosen (--route=a,b)."""
+    e = s["units"][n]
+    bottom = min(c["row"] for c in s["cards"].values() if not c.get("staging") and not c.get("outside"))
+    k, path = e["card"], []
+    while True:
+        if path and traffic(s, k) == "SLOW":
+            return path
+        c = state.card(s, k)
+        if c["row"] <= bottom:
+            return path + ["EXIT"]
+        cands = []
+        for dc in (-1, 0, 1):
+            k2 = geometry.card_at(s, c["row"] - 1, c["column"] + dc)
+            if k2 is None or state.card(s, k2).get("outside") or state.card(s, k2).get("staging"):
+                continue
+            t = traffic(s, k2)
+            if t is None:
+                raise rules.Violation(
+                    f"Trafficability not recorded for {base_type(state.card(s, k2).get('terrain'))}: fof.py vehicle "
+                    "traffic <terrain type> normal|slow|no, then repeat [5.2.4, E76]"
+                )
+            if t is False or len([m for m in state.units_on(s, k2, "Enemy") if is_vehicle(s["units"][m])]) >= 4:
+                continue
+            cands.append(k2)
+        if not cands:
+            return path
+        top = max(_exit_rank(s, x) for x in cands)
+        best = sorted(x for x in cands if _exit_rank(s, x) == top)
+        if len(best) > 1:
+            pick = route[len(path)] if len(path) < len(route) else None
+            if pick not in best:
+                raise rules.Violation(
+                    f"{n} moves towards the bottom of the map: {', '.join(best)} equal (least VOF, terrain), choose "
+                    f"randomly, R# column {len(best)}: "
+                    + ", ".join(f"{i}={x}" for i, x in enumerate(best, 1))
+                    + f"; then --route={','.join(path + ['<card>'])} [Naktong M4 MSR 1/2]"
+                )
+            best = [pick]
+        path.append(best[0])
+        k = best[0]
+
+
+def _exit_action(s, st, n, o, msr):
+    """Priority 3 of the exit variant (tanks) and the truck move: towards and off the bottom of the map."""
+    route = [x for x in (o.get("--route") or "").split(",") if x]
+    path = exit_route(s, n, route)
+    e = s["units"][n]
+    st["action"] = {"unit": n, "plan": [], "moved": False}
+    if is_vehicle(e) or e.get("vof_rating") or at_capable(e):
+        # [RULE 10.5.1 step 1] every acting vehicle, a truck without VOF too (L668)
+        st["action"]["plan"].append(make_step("vof", label=f"VOF on {e['card']} before the action"))
+    st["action"]["plan"] += [make_step("tankexit") if x == "EXIT" else make_step("tankmove", card=x) for x in path] + [
+        make_step("end")
+    ]
+    st["next"] = "Enemy"
+    return [
+        f"{n}: moves towards and off the bottom of the map"
+        + (f" (route {', '.join(path)})" if path else ", no card to move to")
+        + f" [Naktong M4 {msr}]"
+    ]
+
+
+def tank_exit_step(s, n, action, prot):
+    """The vehicle leaves the map at the bottom edge with its passengers [Naktong M4 MSR 1/2]."""
+    if action.get("slow"):
+        action["plan"] = [x for x in action["plan"] if _legacy_step(x)["kind"] not in ("tankmove", "tankexit")]
+        return
+    for p in passengers(s, n):
+        enemy.remove_enemy(s, p, prot, reason=f"leaves the map on board of {n}", moved=True)
+    enemy.remove_enemy(s, n, prot, reason="moves off the bottom of the map [Naktong M4 MSR 1/2]", moved=True)
+
+
 def tank_move_step(s, n, step, action, prot):
     """one card of a priority-3 move; afterwards the VOF on the new card and Reaction Fire (via do_move), then
     Move & Fire if a US vehicle came into LOS (MSR 3 note)."""
     if action.get("slow"):
-        action["plan"] = [x for x in action["plan"] if _legacy_step(x)["kind"] != "tankmove"]
+        action["plan"] = [x for x in action["plan"] if _legacy_step(x)["kind"] not in ("tankmove", "tankexit")]
         return
     do_move(s, n, step["card"], None, prot)
     if n not in s["units"]:
@@ -1583,7 +1688,7 @@ def tank_move_step(s, n, step, action, prot):
         )
         return
     if targets:
-        rest = [x for x in action["plan"] if _legacy_step(x)["kind"] not in ("tankmove", "end")]
+        rest = [x for x in action["plan"] if _legacy_step(x)["kind"] not in ("tankmove", "tankexit", "end")]
         if len(targets) == 1:
             action["plan"] = rest + [make_step("fire", target=targets[0]), make_step("react"), make_step("end")]
         else:

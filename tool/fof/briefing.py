@@ -76,10 +76,36 @@ def consistency_check(s):
     return f
 
 
+def commands_line(s):
+    """The Commands of the active HQ after its draw: left in total, spendable in this impulse (cap 4.1.3) and how many
+    of them could be saved if the impulse ended now; None outside an impulse or before the draw (L679)."""
+    hq = s.get("active_hq")
+    k = (s.get("commands") or {}).get(hq) if hq else None
+    if not k:
+        return None
+    gi = hq == "GI"
+    if not (k.get("activated") if gi else k.get("drawn") == [s.get("turn"), s.get("phase")]):
+        return None
+    total = k.get("available", 0) + (0 if gi else k.get("saved", 0))
+    spent = (s.get("impulse_spent") or {}).get(hq, 0)
+    spendable = total if gi else min(total, max(0, rules.MAX_PER_IMPULSE[s["sight"]] - spent))
+    e = s["units"].get(hq)
+    limit = (
+        0
+        if gi or not e or e.get("level") == "BN"
+        else rules.SAVE_LIMIT[comms.experience(e)][0 if s["sight"] == "day" else 1]
+    )
+    return (
+        f"Commands {hq}: {total} left in total / {spendable} spendable in this impulse / "
+        f"{min(total, limit)} of them can be saved [4.1.3 p.20]"
+    )
+
+
 def check_stamp(s):
     notes = [f"{messages.BOARD}: " + x for x in dict.fromkeys(state.MARKER_NOTES)]
     state.MARKER_NOTES.clear()
-    return "\n".join(notes + [_check_stamp(s)])
+    line = commands_line(s)
+    return "\n".join(notes + ([line] if line else []) + [_check_stamp(s)])
 
 
 def _check_stamp(s, errors=None):

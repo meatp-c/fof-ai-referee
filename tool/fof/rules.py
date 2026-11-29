@@ -324,6 +324,10 @@ DEFAULT_OPTIONS = {
         True,
         "during the counterattack all PC A markers use the Counter-Attack list (MSR 1 'any PC A Markers')",
     ),
+    "U46_weaker_vof_marker_stays": (
+        False,
+        "table convention, not a rule: a weaker VOF marker stays next to the stronger one while its source fires (V49)",
+    ),
     "U29_one_target_marker_he_wp": (
         True,
         "HE and WP of the same firing agency (15th FA) share one Target marker (7.16.5)",

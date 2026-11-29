@@ -6,6 +6,7 @@ import re
 from . import (
     briefing,
     campaign,
+    carddb,
     combat,
     commands,
     comms,
@@ -389,6 +390,66 @@ def cmd_note(s, args):
     briefing.print_board([text], s)
 
 
+def _random_column(cards, rng, column, drawn):
+    """One R# of the given column from a full deck (cards are not used up). Columns above 12 are not printed: two
+    cards, R7 and R2, value (R2 - 1) * 7 + R7, redrawn while it exceeds the column."""
+    numbers = sorted(k for k in cards if str(k).isdigit())
+    while True:
+        if column <= 12:
+            no = rng.choice(numbers)
+            drawn.append(f"#{no} R{column}")
+            return cards[no]["random"][str(column)]
+        a, b = rng.choice(numbers), rng.choice(numbers)
+        value = (cards[b]["random"]["2"] - 1) * 7 + cards[a]["random"]["7"]
+        drawn.append(f"#{a} R7 + #{b} R2 = {value}")
+        if value <= column:
+            return value
+
+
+def cmd_sequence(s, args):
+    """sequence <item,item,..> [<R#> ..] [--draw]: a random order from R# draws. Scheme: the first number is read in
+    the column of the list length and picks from the whole list, the next one in the column one lower picks from the
+    rest, and so on; the last item follows. --draw takes the numbers from the action card data (full deck for
+    every draw); without it the player's draws are given. The result is noted in the log (L681)."""
+    import random
+
+    from . import vehicles
+
+    words = [a for a in args if not a.startswith("--")]
+    rules.need(words, 1, _usage("sequence"))
+    items = [x.strip() for x in words[0].split(",") if x.strip()]
+    if len(items) < 2 or len(set(items)) != len(items):
+        raise rules.Violation("sequence needs at least two different items, separated by commas")
+    columns = list(range(len(items), 1, -1))
+    drawn = []
+    if "--draw" in args:
+        cards = vehicles._cards()
+        if not cards:
+            raise rules.Violation(
+                "sequence --draw needs the action card data (data/action_cards.json); give the R# instead"
+            )
+        rng = random.SystemRandom()
+        numbers = [_random_column(cards, rng, col, drawn) for col in columns]
+    else:
+        numbers = [rules.int_value(x, "sequence <R#>") for x in words[1:]]
+        if len(numbers) != len(columns):
+            raise rules.Violation(
+                f"{len(items)} items: draw {len(columns)} R#, in the columns {', '.join(str(c) for c in columns)} "
+                f"(the last item follows), then fof.py sequence {words[0]} <R#> .."
+            )
+    rest, order = list(items), []
+    for col, v in zip(columns, numbers):
+        if not 1 <= v <= col:
+            raise rules.Violation(f"R# {v} does not exist in column {col} (1 to {col})")
+        order.append(rest.pop(v - 1))
+    order += rest
+    text = f"Order by R# ({', '.join(f'R{c}={v}' for c, v in zip(columns, numbers))}): {', '.join(order)}" + (
+        f"; drawn from the full deck: {', '.join(drawn)}" if drawn else ""
+    )
+    state.save_state(s, "NOTE: " + text, None)
+    briefing.print_board([text], s)
+
+
 def cmd_names(s, args):
     """names lat card|numbered: name the generic team counters by type and card, or leave them numbered."""
     if len(args) != 2 or args[0] != "lat" or args[1] not in ("card", "numbered"):
@@ -531,6 +592,21 @@ def _set_elevation(s, c, card_id, type_, o, plus):
 
 def set_terrain(s, card_id, type_, o):
     catalog = s.setdefault("terrain_catalog", {})
+    number = options.text_opt(o, "--no", "--no=<card number>") if o.get("--no") else None
+    if type_.startswith("#"):  # 'terrain 23 #48': the card number alone, the type comes from the card database
+        number = type_[1:]
+    entry = carddb.lookup(s, number)
+    if type_.startswith("#"):
+        if not entry:
+            raise rules.Violation(
+                f"Card #{number} is not in the terrain card database of this deck; give the terrain type: terrain <card> <type> --no={number}"
+            )
+        type_ = entry["terrain"]
+    elif entry:
+        carddb.check_type(entry, type_, number)
+    if type_ not in catalog and entry:
+        catalog[type_] = carddb.catalog_entry(entry)
+        s.setdefault("_hints", []).append(f"New terrain type {type_} recorded in the catalog from card #{number}")
     if type_ not in catalog and o.get("--new-type") == "yes":
         _record_terrain_type(s, catalog, type_, o)
     if type_ not in catalog:
@@ -555,13 +631,14 @@ def set_terrain(s, card_id, type_, o):
     ):
         if k in w:
             c[k] = w[k]
+    if entry:
+        carddb.apply(c, entry, o)  # the printed values of this very card (data/terrain_cards.json)
     for k in ("cc", "cc2", "burst", "cover_max", "cover_draw"):
         if k == "cc2" and o.get("--cc2") == "none":
             c["cc2"] = None  # a card printed without the second C&C value (e.g. a Hedgerow/Bocage with only +2)
         elif o.get("--" + k) is not None:
             c[k] = options.int_opt(o, "--" + k, "--" + k)
     # the edges printed on a card are kept by card number (cards of one type differ), so they are read off once
-    number = options.text_opt(o, "--no", "--no=<card number>") if o.get("--no") else None
     printed = s.setdefault("card_edges", {})
     if o.get("--edges"):
         c["edges"] = parse_edges(options.text_opt(o, "--edges", "--edges=top:white,.."))
@@ -569,9 +646,16 @@ def set_terrain(s, card_id, type_, o):
             printed[number] = c["edges"]
     elif number in printed:
         c["edges"] = printed[number]
+    elif entry and entry.get("edges"):
+        c["edges"] = carddb.edges(entry, o.get("--rotated") == "yes")  # the database is the record, not card_edges
+        if not carddb.symmetric(entry) and o.get("--rotated") is None:
+            s.setdefault("_hints", []).append(
+                f"{card_id}: card #{number} has different edges on opposite sides; taken as printed with the card number "
+                f"top right from your side, --rotated=yes if it lies upside down"
+            )
     if number:
         c["card_number"] = number
-    _set_elevation(s, c, card_id, type_, o, w.get("elevation_plus") or 0)
+    _set_elevation(s, c, card_id, type_, o, w.get("elevation_plus") or (entry or {}).get("elevation_plus") or 0)
     if o.get("--vehicles") is not None and o.get("--new-type") != "yes":
         c["vehicles"] = _vehicle_passage(o)
     # values the catalog of a new deck did not know yet are kept for further cards of the type (not the edges,
@@ -583,6 +667,14 @@ def set_terrain(s, card_id, type_, o):
     if missing:
         raise rules.Violation(
             f"{type_}: values not recorded ({', '.join(missing)}); read them from the board and give them with --{' --'.join(missing)} (UNVERIFIED in the catalog)"
+        )
+    available = carddb.hill_cards(s)
+    used = sum(
+        int(m.group(1)) for c2 in s["cards"].values() if (m := re.search(r" on (\d+) Hill", c2.get("terrain") or ""))
+    )
+    if available is not None and used > available:
+        s.setdefault("_hints", []).append(
+            f"{used} Hill cards on the map, the deck has only {available} [2.2.1 p.9]; check the hills entered"
         )
     if "UNVERIFIED" in catalog[type_].get("source", ""):
         s.setdefault("_hints", []).append(
@@ -608,6 +700,11 @@ def cmd_terrain(s, args):
         + (f"/+{c['cc2']}" if c.get("cc2") is not None else "")
         + f", Cover {c['cover_max']}/{c['cover_draw']}, edges {rt}"
         + (f", Elevation {c['elevation']}" if c.get("elevation", 1) > 1 else "")
+        + "".join(
+            f", {label}"
+            for k, label in (("multistory", "Multi-Story"), ("op", "OP"), ("helicopter", "helicopter icon (LZ)"))
+            if c.get(k)
+        )
         + ")"
     ]
     state.save_state(s, "Terrain: " + prot[0], "2.2.1 p.9")

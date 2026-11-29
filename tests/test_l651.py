@@ -19,14 +19,21 @@ def test_replacement_text_names_a_campaign_without_replacements():
     assert campaign.replacement_text(k, 11) == "no replacements after this mission (CSR 4)"
 
 
-def test_move_into_the_staging_area_gets_no_infiltrate_hint(board, quiet):
+def test_move_into_the_staging_area_gets_the_infiltrate_hint(board, quiet):
+    """L677 (K66) replaces L651 (b): a Move from the map into the Staging Area marks the unit Exposed, so an
+    Infiltrate is worth offering; an intended Move goes with --plain=yes and ends Exposed."""
+    from fof import rules
+
     board.update(turn=2, active_hq="1st PLT HQ")
     board["cards"]["S1"] = card(0, 1, staging=True)
     board["commands"]["1st PLT HQ"] = {"available": 6, "saved": 0, "activated": True, "done": False}
     board["units"]["1st PLT HQ"] = unit("11", vof=None, type="HQ", level="PLT", platoon="1", steps=1)
     board["units"]["Enemy 1"] = unit("21", side="Enemy", target="11")  # VOF on the origin card (5.1.4)
-    commands.cmd_order(board, ["1st PLT HQ", "1st PLT HQ", "4.2.2a", "--target=S1"])
-    assert board["units"]["1st PLT HQ"]["card"] == "S1"
+    with pytest.raises(rules.Violation, match="could infiltrate to S1"):
+        commands.cmd_order(board, ["1st PLT HQ", "1st PLT HQ", "4.2.2a", "--target=S1"])
+    commands.cmd_order(board, ["1st PLT HQ", "1st PLT HQ", "4.2.2a", "--target=S1", "--plain=yes"])
+    hq = board["units"]["1st PLT HQ"]
+    assert hq["card"] == "S1" and rules.EXPOSED in hq["status"]
 
 
 def test_last_step_message_names_the_pinned_marker(board):

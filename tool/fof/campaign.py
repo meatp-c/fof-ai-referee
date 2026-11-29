@@ -1073,6 +1073,8 @@ def cmd_reconstitute(s, args):
             raise rules.Violation(f"{n} has at most {maxst} steps")
         e = copy.deepcopy(orig)
         e.update(card=s["units"][lats[0]]["card"], area="open", status=[], steps=len(lats), target=None)
+        for key in ("skills", "skills_note"):  # Skill markers of the setup went with the old unit (12.7)
+            e.pop(key, None)
         if state.is_hq(e):
             e["experience"] = "Green"
         if n in s.get("removed_from_play", []):
@@ -1098,7 +1100,10 @@ def cmd_reconstitute(s, args):
     elif not state.is_hq(e):
         old_steps = state.steps(e) - len(lats)
         # [RULE 3.9 step 3, 12.2 'Reduce all other LAT units to Green']: each LAT counts as one Green step
-        levels = [old_level] * old_steps + ["Green"] * len(lats)
+        # a guard step that returned between the missions keeps its original level (8.15), it is not a LAT
+        levels = [old_level] * old_steps + [
+            s["units"][t].get("experience", "Green") if s["units"][t].get("guard_return") else "Green" for t in lats
+        ]
         derived = experience_from_steps(levels)  # [RULE 12.6 p.82]
         if derived:
             e["experience"], e["step_levels"] = derived, levels  # the mix serves promotions in this window
@@ -1113,7 +1118,211 @@ def cmd_reconstitute(s, args):
         del s["units"][t]  # merged into the reconstituted unit (3.9 step 3), not a removal from play
     prot.append(f"used up: {', '.join(lats)}")
     state.save_state(s, "Reconstitution: " + "; ".join(prot), "3.9 p.17, 12.6 p.82")
+    if s.get("mission_end"):
+        state.MARKER_NOTES.clear()  # the mission is over: the fire of the used-up teams needs no marker lines
     briefing.print_board(prot, s)
+
+
+def company_units(s):
+    """The company itself: friendly units that are neither attachments nor LATs nor vehicles, by name."""
+    return {
+        n: e
+        for n, e in s["units"].items()
+        if e["side"] == "US" and not e.get("attachment") and not state.is_lat(e) and not e.get("vehicle")
+        and e.get("type") != "Vehicle"
+    }  # fmt: skip
+
+
+def spare_steps(s):
+    """Steps free for the reconstitution: the friendly LATs (each one Green step, 12.2) and returned guard steps."""
+    return {n: e for n, e in s["units"].items() if e["side"] == "US" and state.is_lat(e)}
+
+
+def absent_units(s):
+    """Company units of the setup (no attachments, no vehicles) that are not on the roster any more. The single
+    Mortar Teams a Mortar Section can break into are alternates of the section, not units of their own."""
+    setup_units = s.get("setup_units") or {}
+    section = any(o.get("breakdown") for o in setup_units.values())
+    return [
+        n
+        for n, o in setup_units.items()
+        if not o.get("attachment")
+        and o.get("type") != "Vehicle"
+        and not (section and o.get("mortar") and not o.get("breakdown"))
+        and n not in s["units"]
+    ]
+
+
+def between_missions(s, args):
+    """campaign between: steps 1 to 3 of the Between Mission Sequence [RULE 12.2 p.81]: the Experience total, units on
+    their Fire Team side back to the front side, LATs counted as Green steps, guard steps back with the company
+    (8.15). Afterwards: reconstitute, xp promote, xp skill, then campaign company (L682)."""
+    if not s.get("mission_end"):
+        raise rules.Violation("campaign between only after the end of the mission [RULE 12.2 p.81]")
+    prot = []
+    first = not s.get("between")
+    if first:
+        s["between"] = True
+        prot.append(f"Step 1: Experience Points of the mission {sum(x['points'] for x in s.get('xp', []))} [12.2 p.81]")
+        for n, e in s["units"].items():
+            if e["side"] != "US" or state.is_lat(e):
+                continue
+            was_ft = state.fire_team_side(e)
+            e["status"] = [x for x in e["status"] if x != rules.FIRE_TEAM_SIDE]
+            for key in ("ooa_flip", "ooa_fallback", "out_of_ammo"):
+                e.pop(key, None)
+            if was_ft:
+                prot.append(f"Step 2: {n} back to its front side ({e.get('experience', 'Line')}) [12.2 p.81]")
+            if e.get("skills"):
+                lost = e.pop("skills")
+                e.pop("skills_note", None)
+                prot.append(
+                    f"{n}: unused Skill marker(s) {', '.join(lost)} are lost at the end of the mission [12.7 p.82]"
+                )
+        staging = next((k for k, c in s["cards"].items() if c.get("staging")), None) or next(iter(s["cards"]))
+        for g in s.pop("guards", []):
+            name = g["unit"]
+            while name in s["units"]:
+                name += " (guard)"
+            s["units"][name] = {
+                "type": "Fire Team", "side": "US", "steps": 1, "status": [], "area": "open", "target": None,
+                "card": staging, "vof_rating": "S", "range": "C", "experience": g.get("experience", "Green"),
+                "guard_return": True,
+            }  # fmt: skip
+            prot.append(
+                f"Step 3: guard step {name} is back with the company at {g.get('experience', 'Green')} (not a LAT) [8.15 p.69]"
+            )
+    spare = spare_steps(s)
+    prot.append(
+        f"Step 3: {len(spare)} step(s) for the reconstitution, LATs count as Green: "
+        + (
+            ", ".join(f"{n}" + (f" ({e['experience']})" if e.get("guard_return") else "") for n, e in spare.items())
+            or "none"
+        )
+    )
+    low = [
+        f"{n} {state.steps(e)}/{(s.get('setup_units') or {}).get(n, {}).get('steps', 1)}"
+        for n, e in company_units(s).items()
+        if state.steps(e) < (s.get("setup_units") or {}).get(n, {}).get("steps", 1)
+    ]
+    prot.append(
+        "Not on the roster: "
+        + (", ".join(absent_units(s)) or "nobody")
+        + "; below full strength: "
+        + (", ".join(low) or "nobody")
+    )
+    prot.append(
+        "Step 4: fof.py reconstitute <unit> --from=<LAT,..>; steps 5/6: fof.py xp promote <unit> --from=Green|Line "
+        "--steps=n; step 7: fof.py xp skill <HQ> <skill>; then fof.py campaign company [--out=<file>] [--md=<file>]"
+    )
+    if first:
+        state.save_state(s, "Between missions: " + "; ".join(prot[:-1]), "12.2 p.81")
+        state.MARKER_NOTES.clear()  # the mission is over: no marker lines for the flipped units
+    briefing.print_board(prot, s)
+
+
+def company_record(s):
+    """The company as it goes into the next mission: units with steps, experience, platoon and Skill markers; the
+    units no longer on the roster; unused steps; Experience Points left (lost if not spent, 12.3)."""
+    k = s.get("campaign") or {}
+    units = {}
+    for n, e in company_units(s).items():
+        u = {"type": e["type"], "steps": state.steps(e), "experience": comms.experience(e)}
+        if e.get("platoon"):
+            u["platoon"] = e["platoon"]
+        if e.get("skills"):
+            u["skills"] = list(e["skills"])
+        units[n] = u
+    return {
+        "campaign": k.get("name"),
+        "after_mission": k.get("mission_no"),
+        "xp_left": sum(x["points"] for x in s.get("xp", [])),
+        "units": units,
+        "absent": absent_units(s),
+        "unused_steps": list(spare_steps(s)),
+    }
+
+
+def company_markdown(s, rec):
+    """A Markdown summary of the between-mission bookings and the resulting company."""
+    after = [e["text"] for e in s.get("protocol", [])]
+    start = max((i for i, t in enumerate(after) if t.startswith("Between missions:")), default=None)
+    booked = after[start:] if start is not None else []
+    out = [
+        f"# Company after {rec['campaign'] or 'the'} Mission {rec['after_mission']} (Between Mission Sequence 12.2)",
+        "",
+    ]
+    out.append("## Bookings")
+    for t in booked:
+        if t.startswith("Between missions:"):
+            out += [f"- {part.strip()}" for part in t.removeprefix("Between missions:").split("; ")]
+        elif t.startswith(("Reconstitution:", "Experience ")) or "Skill marker" in t:
+            out.append(f"- {t}")
+    out += ["", "## Company for the next mission"]
+    for n, u in rec["units"].items():
+        out.append(
+            f"- {n}: {u['type']}, {u['steps']} step(s), {u['experience']}"
+            + (f", platoon {u['platoon']}" if u.get("platoon") else "")
+            + (f", Skills {', '.join(u['skills'])}" if u.get("skills") else "")
+        )
+    out += ["", "- Not on the roster: " + (", ".join(rec["absent"]) or "nobody")]
+    out.append("- Unused steps: " + (", ".join(rec["unused_steps"]) or "none"))
+    out.append(f"- Experience Points left: {rec['xp_left']} (lost if not spent, 12.3)")
+    return "\n".join(out) + "\n"
+
+
+def company_export(s, args):
+    """campaign company [--out=<file>] [--md=<file>]: the company for the next mission, optionally written as JSON
+    (for apply_company in the next mission's setup) and as a Markdown summary. Read-only for the game (L682)."""
+    import json
+    import pathlib
+
+    o = options.parse_opts(args)
+    rec = company_record(s)
+    print(f"# Company after Mission {rec['after_mission']}")
+    for n, u in rec["units"].items():
+        print(
+            f"- {n}: {u['steps']} step(s) {u['experience']}"
+            + (f", Skills {', '.join(u['skills'])}" if u.get("skills") else "")
+        )
+    print("- Not on the roster: " + (", ".join(rec["absent"]) or "nobody"))
+    print("- Unused steps: " + (", ".join(rec["unused_steps"]) or "none"))
+    print(f"- Experience Points left: {rec['xp_left']} (lost if not spent, 12.3)")
+    if o.get("--out"):
+        pathlib.Path(o["--out"]).write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"written: {o['--out']}")
+    if o.get("--md"):
+        pathlib.Path(o["--md"]).write_text(company_markdown(s, rec), encoding="utf-8")
+        print(f"written: {o['--md']}")
+
+
+def apply_company(setup, rec):
+    """Put a company record (campaign company --out) into the unit list of the next mission's setup: steps,
+    experience and Skill markers of the units that are still on the roster; company units that are not (no
+    attachments, no vehicles) leave the setup. Returns the notes of what changed (L682)."""
+    notes = []
+    units = setup["units"]
+    for n in rec.get("absent", []):
+        if n in units and not units[n].get("attachment"):
+            del units[n]
+            notes.append(f"{n} not on the roster")
+    for n, u in rec["units"].items():
+        if n not in units:
+            notes.append(f"{n} is not in the setup of this mission")
+            continue
+        e = units[n]
+        e["experience"], e["steps"] = u["experience"], u["steps"]
+        e.pop("step_levels", None)
+        e.pop("skills_note", None)
+        if u.get("skills"):
+            e["skills"] = list(u["skills"])
+        else:
+            e.pop("skills", None)
+        notes.append(
+            f"{n}: {u['steps']} step(s) {u['experience']}"
+            + (f", Skills {', '.join(u['skills'])}" if u.get("skills") else "")
+        )
+    return notes
 
 
 def cmd_campaign(s, args):
@@ -1121,6 +1330,10 @@ def cmd_campaign(s, args):
     if not k:
         print("No campaign mission.")
         return
+    if args and args[0] == "between":
+        return between_missions(s, args[1:])
+    if args and args[0] == "company":
+        return company_export(s, args[1:])
     print(
         f"# Mission Log {k.get('name')} Mission {k.get('mission_no')}, attempt {k.get('attempt')} of {k.get('attempts_max')}, turn {s['turn']}"
     )

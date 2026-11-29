@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-11-29 (twelfth release)
+Updates from Naktong River Mission 4, NKPA Offensive Phase II: a daytime defensive mission with enemy tanks and
+trucks, played at the table to the end, and the work after the mission. New are the placement overview for a PC
+marker (`pc <card>`), the Commands line with every check line, the `sequence` command and the Between Mission
+Sequence in the tool (`campaign between`, `campaign company`).
+- L682: the Between Mission Sequence (12.2) in the tool: `campaign between` runs steps 1 to 3 (Experience total, units back from their Fire Team side, unused Skill markers lost, guard steps back at their level, list of free steps and missing units); then `reconstitute`, `xp promote`, `xp skill` as before; `campaign company [--out=<json>] [--md=<file>]` prints the company for the next mission, and `campaign.apply_company(setup, record)` puts steps, experience and Skill markers into the next mission's setup.
+- L681: new command `sequence <a,b,c,..> [<R#> ..] [--draw]`: a random order from R# draws (column of the list length, then one lower for the rest), noted in the log; `--draw` takes the numbers from your own `data/action_cards.json` (full deck for every draw).
+- L680: `Direction ..: no valid card` names the reason for every card; new `pc options <card>`, also printed at the end of `pc <card>`: every package of the PC column with its R# band, whether it can be placed and, per direction, the card, a map extension or the reasons.
+- L679: every CHECKSTAMP inside an impulse is preceded by `Commands <HQ>: x left in total / y spendable in this impulse / z of them can be saved`.
+- L678: the retreat destination (3.5.2) counts the best free Cover marker for the Cover & Concealment value, as Fall Back does.
+- L677: the Infiltrate hint is given again for a Move from the map into the Staging Area (replaces part of L651): such a Move marks the unit Exposed (2.5 A, 5.1.3), a successful Infiltrate does not; `--plain=yes` books the intended Move.
+- L676: a package that places no PDF ("Place PDF/VOF: No", Max LOS) is placed by the Line of Sight of the triggering unit only: it sees into a card with Smoke or Incoming, but out of its own smoked card it sees nothing, so there is no valid card and the direction or package is redrawn (8.4.3).
+- L673: a second spotter package of the same type announces `Move the enemy Target marker (..) from A to B`; new option `U46_weaker_vof_marker_stays` (a table convention, off by default): when a stronger VOF joins a weaker one whose source still fires, the board line says `add the VOF marker X next to Y` instead of `swap the marker`.
+- L672: no Point Blank placement on the trigger card for packages placed in a direction (Max LOS, Max LOS/Range, Close Range): rule 8.4.1 excludes it. `pc contact --place=<trigger card>` is refused; redraw the direction, then the package (8.4.3).
+- L671: a retreating friendly Paralyzed or Litter Team (3.5.2) ends under a free Cover marker of the destination card; with several markers the command stops and asks for a random draw and `--area=<id>`; `--area=open` keeps it in the open.
+- L670: Flip to Front (4.2.3f) of a weapons team with 0 ammo is refused also after a HIT on its Fire Team side (7.18.2; on purpose with `--ooa-flip=yes`).
+- L669: a Litter Team that carries casualties and is converted by a hit drops them on the card.
+- L668: the VOF on a vehicle's card is resolved before its action (10.5.1 step 1) for trucks too, not only for vehicles with a VOF or an AT weapon.
+- L667: an H VOF rocket launcher or RCL marked Exposed cannot fire at all (7.4): no AT Fire and no Reaction Fire; `vehicle react pass` without an open window resumes a pending action.
+- L666: `vehicle enemy --route=<card>` (random tie of the exit route) is a registered option.
+- L665: a Grenade VOF marker on a unit counts as a VOF marker in the Pinned Recovery Segment (3.7.3): the Pinned marker stays.
+- L664: the double-headed PDF marker is used only between adjacent cards; with a card in between each side keeps its own single-arrow marker (6.3.1).
+- L663: the Leader of the Naktong Human Wave package joins a squad that is out of cover and Exposed, so it is placed Exposed as well.
+- L662: a G!-rated unit firing with a PDF only (Mortar Team, light rocket launcher or RCL) cannot Concentrate Fire (Weapons Capability Chart).
+- L660: the NKPA 82mm Mortar Section breaks down as shown in the Naktong campaign book: a first-step hit gives a generic team, the last two steps become the Mortar Teams 1/x Mtr (Fire Team side) and 2/x Mtr (G! • C-V), each with the section's ammo; the teams are the x/y Mtr counters of the countermix (type `NKPA Mtr Team`), so they count against the counter mix of the Mortar Team packages.
+- L659: Supplement Squad keeps the squad's experience level (only Reconstitute and the between-mission rebuild set a new one).
+- L658: optional terrain card database `data/terrain_cards.json` (not shipped): `terrain <card> #<number>` takes the terrain type, printed values, edges and the Multi-Story, OP and helicopter symbols from the card; `terrain <card> <type> --no=<number>` checks the type against the card; `--rotated=yes` for a card lying upside down; a hint when the map uses more Hill cards than the deck has. Without the file nothing changes.
+- L657: a vehicle package unit is never placed on a card vehicles may not enter (NO).
+- L656: a package vehicle without a VOF (`no_vof`, e.g. a truck) is placed without a VOF prompt and never opens fire.
+- L655: package placement tables per column band (`direction_table.by_column`); a package unit can ride in the vehicle placed before it (`mounted`); `special_rules.vehicle_exit` sends enemy tanks and trucks towards and off the bottom of the map (least VOF first, regular terrain before SLOW, ties drawn with `--route=`); mounted units make no Activity Check and take no actions from Events; the enemy Fall Back event no longer moves vehicles.
+
 ## 2026-11-25 (eleventh release)
 Defensive missions, built for Naktong River Mission 3 (a night defensive mission against the NKPA offensive) and
 played at the table to the end of the mission.

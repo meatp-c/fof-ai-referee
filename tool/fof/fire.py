@@ -576,7 +576,7 @@ def pdf_left_behind(s, n, e, origin):
         for m, x in s["units"].items()
         if x["card"] == target and x["side"] != e["side"] and x.get("target") == origin and is_firing(x)
     ]
-    if back:
+    if back and state.pdf_shared(s, origin, target):
         return f"; PDF {origin} to {target}: turn the marker to the single arrow from {target} ({', '.join(back)} still fire{'s' if len(back) == 1 else ''} at {origin})"
     return f"; remove PDF marker {origin} to {target} (nobody else on {origin} fires there)"
 

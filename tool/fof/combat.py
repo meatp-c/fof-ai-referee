@@ -4,6 +4,7 @@ Import cycle: combat and commands, enemy, campaign import each other at module l
 functions only at call time, as module attributes such as commands.mark, never at import time)."""
 
 import copy
+import re
 
 from . import briefing, campaign, commands, comms, enemy, fire, geometry, rules, state
 
@@ -386,6 +387,12 @@ def reduce_unit(s, name, code, prot):
             # via remove_from_play, so removed_from_play and the markers stay consistent
             remove_from_play(s, name, prot, f"{e['type']} becomes a Casualty, remove counter", as_casualty=True)
         else:
+            if e.get("carries_casualties"):
+                # L669 [RULE 6.4.3 p.47-48, 5.1.6E]: the Litter Team is replaced, only Litter Teams carry casualties
+                c = state.card(s, e["card"])
+                c["casualties"] = c.get("casualties", 0) + e["carries_casualties"]
+                prot.append(f"{name}: drop carried casualties ({e['carries_casualties']}) on {e['card']} [5.1.6E p.33]")
+                e["carries_casualties"] = 0
             e["type"], e["experience"] = lat, rules.LAT_EXPERIENCE[lat]
             # [Normandy Unit Breakdown p.47, K12, E72 counter photo]: generic LAT counter values, Assault Team A • P, Fire Team S • C
             e["vof_rating"], e["range"] = LAT_VALUES[lat]
@@ -462,12 +469,49 @@ def reduce_unit(s, name, code, prot):
 
 
 def _mortar_section(s, e):
-    """'US' for a US Mortar Section (campaign), 'DE' for a German 81mm Mortar Section, otherwise None."""
+    """'US' for a US Mortar Section (campaign), 'DE' for a German 81mm Mortar Section, 'NK' for an NKPA 82mm Mortar
+    Section (Naktong p.44), otherwise None."""
     if e.get("breakdown") == "mtr_sec" and state.is_campaign(s):
         return "US"
     if e.get("breakdown") == "mtr_sec_de":
         return "DE"
+    if e.get("side") == "Enemy" and e.get("type_name") == "82mm Mtr Sec":
+        return "NK"
     return None
+
+
+# [Naktong p.44 Unit Breakdown, counters x/y Mtr] the 1-step NKPA 82mm Mortar Team: G! • C-V, Fire Team side S • C
+NK_MORTAR_TEAM = {
+    "type": "Weapons Team",
+    "vof_rating": "G",
+    "range": "C-V",
+    "mortar": True,
+    "grenade_ranged": True,
+    "fire_team_side": True,
+    "ft_vof": "S",
+    "ft_range": "C",
+}
+
+
+def _nk_team_names(name):
+    """[Naktong p.44] Section x/82mm Mtr breaks into the teams 1/x Mtr (Fire Team side) and 2/x Mtr (G! • C-V)."""
+    m = re.search(r"(\d+)/82mm", name)
+    n = m.group(1) if m else "1"
+    return f"1/{n} Mtr", f"2/{n} Mtr"
+
+
+NK_TEAM_TYPE = "NKPA Mtr Team"  # the x/y Mtr counters of the countermix, shared with the Mortar Team packages (8.3)
+
+
+def _nk_team_name(s, base):
+    """The counter named in Naktong p.44 ('NKPA 1/1 Mtr') while it is free, else the next free x/y Mtr counter of the
+    countermix, else a generic name."""
+    prefix = s.get("enemy_prefix")
+    full = f"{prefix} {base}" if prefix else base
+    if full not in s["units"]:
+        return full
+    free = [n for n in s.get("counter_names", {}).get(NK_TEAM_TYPE, []) if n not in s["units"]]
+    return free[0] if free else commands.new_name(s, base, side="Enemy")
 
 
 def last_step_conversion(s, name, prot, pin=True):
@@ -521,7 +565,20 @@ def breakdown_step(s, name, code, prot):
     if code is None:
         if state.steps(e) != 1:
             return False
-        if kind == "DE":
+        if kind == "NK":
+            team = mortar_team_de(s, e, None, NK_MORTAR_TEAM)
+            team["status"] = [rules.PINNED]
+            team_name = _nk_team_name(s, _nk_team_names(name)[1])
+            team["type_name"] = NK_TEAM_TYPE
+            s["units"][team_name] = team
+            remove_from_play(
+                s,
+                name,
+                prot,
+                f"last step becomes {team_name} (G! • C-V, ammo {(team.get('ammo') or {}).get('points')}) [Naktong p.44, 7.18.1B]",
+                successor=team_name,
+            )
+        elif kind == "DE":
             team = mortar_team_de(s, e, "2/81mm Mtr")
             team["status"] = [rules.PINNED]
             team_name = commands.new_name(s, "2/81mm Mtr", side=e["side"])
@@ -548,8 +605,19 @@ def breakdown_step(s, name, code, prot):
                 f"last step becomes 1-step Mortar Team {team_name} (G! • C-L, ammo {(team.get('ammo') or {}).get('points')}) [CSR 2 p.13]",
             )
         return True
-    if code not in ("F", "A") or (kind == "DE" and state.steps(e) != 2):
-        return False
+    if code not in ("F", "A") or (kind in ("DE", "NK") and state.steps(e) != 2):
+        return False  # [CSR 4 p.14, Naktong p.44] a first-step hit gives a generic team
+    if kind == "NK":
+        # [Naktong p.44] last two steps: 1/x Mtr on its Fire Team side, the last step 2/x Mtr
+        team = mortar_team_de(s, e, None, NK_MORTAR_TEAM)
+        team["status"] = [rules.FIRE_TEAM_SIDE, rules.PINNED]
+        team_name = _nk_team_name(s, _nk_team_names(name)[0])
+        team["type_name"] = NK_TEAM_TYPE
+        s["units"][team_name] = team
+        prot.append(
+            f"{name}: one step becomes {team_name} on the Fire Team side (S • C), Pinned, ammo {ammo_pts} [Naktong p.44, 7.18.1B]"
+        )
+        return True
     if kind == "US":
         # [CSR 2 p.13, Normandy p.47] F/A hit on the Mortar Section: the step becomes a named 1-step Mortar Team (Fire Team side)
         team_name = mortar_team_name(s, ("1/Mtr", "2/Mtr", "3/Mtr"))
@@ -597,9 +665,10 @@ def mortar_team(s, section, team_name):
     return team
 
 
-def mortar_team_de(s, section, team_name):
-    """[CSR 4 p.14, Normandy p.48] German 81mm Mortar Team from the Section, full ammo of the Section."""
-    team = copy.deepcopy(s.get("mtr_team_de", {}).get(team_name, {}))
+def mortar_team_de(s, section, team_name, template=None):
+    """[CSR 4 p.14, Normandy p.48] German 81mm Mortar Team from the Section, full ammo of the Section; template: the
+    team values when they do not come from the setup (NKPA, Naktong p.44)."""
+    team = copy.deepcopy(template if template is not None else s.get("mtr_team_de", {}).get(team_name, {}))
     team.update(
         card=section["card"],
         area=section.get("area", "open"),
@@ -608,7 +677,7 @@ def mortar_team_de(s, section, team_name):
         side="Enemy",
         experience=section.get("experience", "Line"),
         spotted=section.get("spotted", True),
-        type_name=team_name,
+        type_name=team_name or section.get("type_name"),
         package=section.get("package"),
         pc_origin=section.get("pc_origin"),
     )
@@ -638,7 +707,7 @@ def _apply_hit(s, name, e, effect, prot):
             f"HIT: draw a second Action card, read Hit Effects under {comms.experience(e)} and give the letters [RULE 6.4.3 p.47]"
         )
     codes = list(effect[:1]) if state.steps(e) == 1 else list(effect[:2])
-    if e.get("breakdown_note") and any(c in "FA" for c in codes):
+    if e.get("breakdown_note") and any(c in "FA" for c in codes) and not _mortar_section(s, e):
         prot.append(f"{name}: {e['breakdown_note']} [6.4.3 p.47]")
     for code in codes:
         if code not in rules.LAT_TYPES:
