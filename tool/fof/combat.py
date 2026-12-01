@@ -6,7 +6,7 @@ functions only at call time, as module attributes such as commands.mark, never a
 import copy
 import re
 
-from . import briefing, campaign, commands, comms, enemy, fire, geometry, rules, state
+from . import briefing, campaign, commands, comms, enemy, fire, geometry, options, rules, state
 
 
 def cc_row(s, e):
@@ -820,9 +820,14 @@ def out_of_ammo(s, n, e, prot):
     (VOF S, range Close). [RULE 7.18.1D p.60] SG! unit with rockets only loses the Close Range Grenade Attacks."""
     e.pop("ammo_empty", None)
     m = ammo(e)
-    if e["side"] == "Enemy" and e.get("vehicle"):
-        # (rules forum): 'An out of ammo tank is immediately removed from play'
-        enemy.remove_enemy(s, n, prot, reason="out of ammo, the tank leaves (rules forum)")
+    if e.get("vehicle") and (e["side"] == "Enemy" or (m and m["type"] == "Tank")):
+        # [RULE 7.18.1 G p.60] 'Tanks do not reload during a mission. When their ammunition runs out, they are no
+        # longer combat effective so they withdraw; remove them from play.' Either side (L692, K84); rules forum:
+        # 'An out of ammo tank is immediately removed from play'
+        if e["side"] == "Enemy":
+            enemy.remove_enemy(s, n, prot, reason="out of ammo, the tank leaves (rules forum)")
+        else:
+            remove_from_play(s, n, prot, "out of ammo, the vehicle withdraws [7.18.1 G p.60]")
         return
     if m and m["type"] == "RKT" and e.get("grenade_ranged") and e.get("vof_rating") == "S":
         e["grenade_ranged"] = False
@@ -843,6 +848,9 @@ def out_of_ammo(s, n, e, prot):
         )
         if e["side"] == "Enemy":
             e["ooa_fallback"] = True
+        elif s["phase"] != "3.7.4":
+            # L693 [RULE 6.1.1 p.39]: on its Fire Team side the team engages a valid target at once with small arms
+            fire.open_fire(s, prot, only=[n])
         return
     e["out_of_ammo"] = True
     prot.append(f"{n}: Out of Ammo marker: VOF S, range Close until resupply [7.18.2 p.61, 8.11 p.68]")
@@ -1014,6 +1022,8 @@ def ammo_3_7_4(s, prot):
                 continue  # rockets only for Grenade Attacks (7.18.1D), S fire without ammo
             if e.get("type") == "AT Gun" and e.get("vof_rating") == "S":
                 continue  # [Normandy CSR 7 p.15] PAK40/75mm IG: Small Arms VOF 'for which ammo is not tracked'
+            if state.fire_team_side(e) and e.get("ft_vof", "S") == "S":
+                continue  # L688 [7.18.1, 10.5 note 'S-rated units are preserving ammunition']: Fire Team side S fires small arms
             ammo_use(
                 s,
                 n,
@@ -1069,7 +1079,11 @@ def _capture_group(s, g, captive, w, guard):
     return group
 
 
-def _detach_guard(s, w, guard, captive, group, prot):
+def captive_name(captive, group):
+    return group[0] if group else captive.get("type", "team")
+
+
+def _detach_guard(s, w, guard, captive, group, prot, team=None):
     """One step of the guard unit leaves play with the prisoners [RULE 8.15 p.69]."""
     if guard["side"] == "US":
         # [RULE 8.15 p.69] 'return between missions and retain their original Experience Level (it is not considered
@@ -1091,10 +1105,28 @@ def _detach_guard(s, w, guard, captive, group, prot):
         guard["steps"] -= 1
         prot.append(f"{w} details one step as guard (now {guard['steps']} steps), guard Removed from Play [8.15]")
         if state.steps(guard) == 1 and guard.get("last_step"):
-            new = commands.new_name(s, guard["last_step"], side=guard["side"])
-            s["units"][new] = new_lat(guard, guard["last_step"], w)
+            lat = guard["last_step"]
+            if guard["side"] == "US":
+                # [RULE 8.15 p.69] 'the remaining step of a friendly unit can become a Fire Team or Assault Team as
+                # the player desires. Choose randomly for an enemy unit.' (L687)
+                if team is None:
+                    raise rules.Violation(
+                        f"{w}: its last step becomes a Fire Team or an Assault Team, as the player desires: "
+                        f'capture "{captive_name(captive, group)}" "{w}" --team=fire|assault [RULE 8.15 p.69]'
+                    )
+                lat = f"{team} Team"
+            else:
+                if team is None:  # L694: 'Choose randomly for an enemy unit'
+                    raise rules.Violation(
+                        f"{w}: its last step becomes a Fire Team or an Assault Team, chosen randomly: R# column 2, "
+                        f'1 = fire, 2 = assault: capture "{captive_name(captive, group)}" "{w}" --team=fire|assault '
+                        f"[RULE 8.15 p.69]"
+                    )
+                lat = f"{team} Team"
+            new = commands.new_name(s, lat, side=guard["side"])
+            s["units"][new] = new_lat(guard, lat, w)
             s["units"][new]["status"] = []
-            remove_from_play(s, w, prot, f"last step becomes {guard['last_step']} ({new})", successor=new)
+            remove_from_play(s, w, prot, f"last step becomes {lat} ({new})", successor=new)
     else:
         remove_from_play(s, w, prot, "detached as guard [8.15]")
 
@@ -1146,7 +1178,7 @@ def cmd_capture(s, args):
     for m in group:
         # removed_from_play keeps the names that guards[].prisoners refers to (new_name skips them)
         remove_from_play(s, m, prot, "captured [8.15]", captured=True)
-    _detach_guard(s, w, guard, captive, group, prot)
+    _detach_guard(s, w, guard, captive, group, prot, commands.team_option(options.parse_opts(args[2:]), None))
     if captive["side"] == "Enemy":
         s["prisoners"] = s.get("prisoners", 0) + st
         campaign.book_xp(

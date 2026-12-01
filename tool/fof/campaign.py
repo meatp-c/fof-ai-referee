@@ -509,6 +509,11 @@ def cmd_xp_promote(s, args):
         raise rules.Violation(f"--steps={steps}: at least one step is promoted")
     if e.get("attachment"):
         raise rules.Violation(f"{n} is an attachment: no promotion with Experience Points [RULE 12.3 p.81]")
+    if n in s.get("new_hq", []):
+        raise rules.Violation(
+            f"{n} was reconstituted in this sequence: 'newly reconstituted HQs and Staff cannot be promoted and are "
+            f"always Green' [RULE 12.2 p.81]"
+        )
     # [RULE 12.3 p.81] 'You may only increase a step by one Level': counted per step, not per unit
     done_steps = _promoted_steps(s).get(n, 0)
     if done_steps + steps > max(1, state.steps(e)):
@@ -718,6 +723,7 @@ def reattempt_done(s):
         raise rules.Violation("No reattempt preparation pending")
     prot = []
     s.pop("promoted", None)  # one promotion level per mission/patrol
+    s.pop("new_hq", None)
     for e in s["units"].values():
         e.pop("step_levels", None)  # [RULE 12.4 p.81] from here on every step counts as the unit's level
     for n, e in list(s["units"].items()):
@@ -1077,6 +1083,7 @@ def cmd_reconstitute(s, args):
             e.pop(key, None)
         if state.is_hq(e):
             e["experience"] = "Green"
+            s.setdefault("new_hq", []).append(n)  # L690 [RULE 12.2 p.81]: no promotion in this window
         if n in s.get("removed_from_play", []):
             s["removed_from_play"].remove(n)
         s["units"][n] = e

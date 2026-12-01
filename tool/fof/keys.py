@@ -210,6 +210,7 @@ GAME = {
     "xp": ("mission", "experience points entries (12.x)"),
     "xp_cards": ("mission", "cards drawn for experience"),
     "promoted": ("mission", "promotions made"),
+    "new_hq": ("mission", "HQs and Staff reconstituted in the current between-mission or reattempt sequence (12.2)"),
     # tables and catalogues
     "terrain_catalog": ("setup", "terrain types with cover values, trafficability, ..."),
     "building_table": ("setup", "building tables (Seek Cover in buildings)"),

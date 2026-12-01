@@ -124,6 +124,12 @@ def assign_platoon(s, n, e, p, prot):
     else:
         if p not in hqs:
             raise rules.Violation(f"Platoon {p} unknown; available: {', '.join(sorted(k for k in hqs if k))}")
+        if keeps and p != home and e.get("vehicle"):
+            raise rules.Violation(
+                f"{n} belongs to a vehicle platoon: it takes orders only from {hqs[home]} and the CO HQ and is not "
+                "attached to another platoon [RULE 10.1.2 p.71 'can only be given orders by its Vehicle Platoon HQ "
+                "and the CO HQ']"
+            )
         if keeps and p != home:
             e["attached_to"] = [hqs[p]]
             prot.append(

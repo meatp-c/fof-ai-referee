@@ -666,6 +666,22 @@ def _shift_to_point_blank(s, e, prot):
             prot.append(f"{m} shifts fire to its own card (Point Blank) [6.1.2]")
 
 
+def shift_on_spotted(s, card_id, prot):
+    """[RULE 6.1.2 p.40] 'Units automatically Shift Fire ... when opposing units on the same card that were previously
+    not present or targetable, become targetable ... if they are able to do so': a unit on a card whose opponents
+    were just Spotted and that fires at another card shifts to Point Blank (L685)."""
+    for m, f in s["units"].items():
+        if (
+            f.get("card") == card_id
+            and is_firing(f)
+            and f["target"] != card_id
+            and not geometry.no_point_blank(s, f)
+            and state.valid_target(s, card_id, f["side"])
+        ):
+            set_target(f, card_id)
+            prot.append(f"{m} shifts fire to its own card (Point Blank): the enemy there is Spotted now [6.1.2]")
+
+
 def fire_after_move(s, n, prot, origin=None, open_all=True):
     """6.1.2: movement to another card = Cease Fire, then 6.1.1 again; firing opponents on the new card shift to Point Blank.
     origin: the card the unit came from; 6.3.4 'fire follows' only applies to opponents on that card.

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-01 (thirteenth release)
+Updates from Naktong River Mission 5, TF Bradley Counterattack: an attack over five rows with a tank platoon against
+enemy tanks, played at the table to the end, and the review after the mission. All open options and table decisions
+were checked against the rulebook, the Clarifications and the developer answers in the rules forum; where the tool
+deviated it follows the official reading now. The largest corrections: map extension for Max LOS/Range packages goes
+out to maximum range, tanks of either side leave play when they fire their last ammo, and an enemy activity result
+that cannot be carried out is drawn again.
+- L694: when an enemy unit details a guard for prisoners and is left with one step that has no one-step side, the step becomes a Fire Team or an Assault Team by random choice (8.15): `capture <team> <guard> --team=fire|assault` after an R# draw in column 2.
+- L693: a friendly team that flips to its Fire Team side because it fired its last ammo opens fire at once on a valid target (6.1.1), not only with the next booking.
+- L692: a tank of either side that fires its last ammo withdraws and is removed from play (7.18.1 G: "Tanks do not reload during a mission. When their ammunition runs out, they are no longer combat effective so they withdraw"). Until now only enemy vehicles left; friendly tanks kept fighting with an Out of Ammo marker.
+- L691: a Shift Fire (4.2.4l) that no firing unit of the card can follow (no LOS or out of range) is refused; use Cease Fire or another target.
+- L690: HQs and Staff reconstituted in the Between Mission Sequence or in the reattempt preparation cannot be promoted in the same sequence (12.2); an HQ reconstituted during the mission stays eligible.
+- L689: an enemy Shift PDF that cannot be carried out (no LOS, out of range, no valid target) is refused with the request to draw the activity again (8.6.2: "If a result is drawn ... that an enemy unit cannot legally perform, redraw"); it used to be booked as "fire continues".
+- L688: a weapons unit on a Fire Team side rated S (for example a recoilless rifle after an F hit) fires small arms and spends no weapon ammo in the Combat Effects Segment; a Fire Team side rated A still does (7.18.1).
+- L687: when a friendly unit details a guard and is left with one step that has no one-step side, `capture` asks for `--team=fire|assault` (8.15: "as the player desires").
+- L686: map extension for Max LOS/Range packages follows the official reading with option `U19_extend_to_range`: keep drawing terrain cards out to maximum range; no extension card behind cards with units in between (8.4.3, 8.4.5). `pc <card>` and `pc contact` now agree on extension cards.
+- L685: when an enemy on a unit's own card becomes Spotted, units there that fire at another card shift to Point Blank (6.1.2).
+- L684: `setup <vehicle> --platoon=<n>` refuses a vehicle that belongs to a vehicle platoon: it takes orders only from its Vehicle PLT HQ and the CO HQ (10.1.2). A weapons platoon with its own HQ (the HMG Platoon) can still be attached.
+- L683: an enemy tank priority list that names "any visible US Tank" (`special_rules.tank_targets = "tanks"` in the mission setup) no longer takes a Jeep or a truck as its priority 1 target; Reaction Fire stays the general rule (10.5.4).
+
 ## 2026-11-29 (twelfth release)
 Updates from Naktong River Mission 4, NKPA Offensive Phase II: a daytime defensive mission with enemy tanks and
 trucks, played at the table to the end, and the work after the mission. New are the placement overview for a PC

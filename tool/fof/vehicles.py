@@ -720,7 +720,7 @@ def at_draw(s, st, item, args, prot):
 def quick_shot(s, st, shooter, a, target, total, reaction, prot):
     """Quick Shot result (10.6.1): enemies fire again at once (new random target, CSR 7), the player is offered one.
     Returns True when the shooter stays open (next shot queued, offer pending or Reaction Fire exception)."""
-    targets = vehicle_targets(s, shooter)
+    targets = vehicle_targets(s, shooter) if reaction else priority_targets(s, shooter)
     if a["side"] == "Enemy" and targets:
         # [Normandy CSR 7 p.15] draw a new target for each Quick Shot; [10.6.1] enemies always take it
         if len(targets) == 1:
@@ -758,6 +758,18 @@ def vehicle_targets(s, shooter):
         for n, e in s["units"].items()
         if is_vehicle(e) and e["side"] != a["side"] and line_of_fire(s, a, e["card"]) is not None
     ]
+
+
+TANKS = {"M5 Light Tank 37mm", "M4 Sherman 75mm", "M4 Sherman 76mm", "M26 Pershing 90mm", "T-34/85"}
+
+
+def priority_targets(s, shooter):
+    """Priority 1 targets of an enemy tank: every visible US vehicle, or only the tanks when the mission list says
+    'any visible US Tank' (special_rules.tank_targets = 'tanks', Naktong M5 MSR 1 p.35) (L683)."""
+    targets = vehicle_targets(s, shooter)
+    if s["units"][shooter]["side"] == "Enemy" and (s.get("special_rules") or {}).get("tank_targets") == "tanks":
+        targets = [t for t in targets if s["units"][t].get("vehicle") in TANKS]
+    return targets
 
 
 def run_fire(s, n, step, prot):
@@ -812,6 +824,7 @@ def run_spot(s, n, step, prot):
     for m in hidden:
         s["units"][m]["spotted"] = True
     prot.append(f"{card_id}: {', '.join(hidden)} Spotted, flip the counters [8.5]")
+    fire.shift_on_spotted(s, card_id, prot)
     fire.open_fire(s, prot)
 
 
@@ -1495,7 +1508,7 @@ def enemy_tank_action(s, st, n, o):
     prot = []
     if vehicle_exit(s) and not at_capable(e):
         return _exit_action(s, st, n, o, "MSR 2")  # truck: path of least resistance off the bottom
-    targets = vehicle_targets(s, n)
+    targets = priority_targets(s, n)
     if targets:
         t = text_opt(o, "--target", "--target=<vehicle>")
         if not t:
@@ -1680,7 +1693,7 @@ def tank_move_step(s, n, step, action, prot):
     do_move(s, n, step["card"], None, prot)
     if n not in s["units"]:
         return
-    targets = vehicle_targets(s, n)
+    targets = priority_targets(s, n)
     if targets and chart_line(weapon(s["units"][n]))[4] is None:
         # no Move & Fire on the chart (SU-76M): no AT Fire after moving, as for US vehicles (10.5.2 D)
         prot.append(

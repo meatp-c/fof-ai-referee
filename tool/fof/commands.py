@@ -1551,6 +1551,7 @@ def _order_spot(s, ctx):
         for m in state.units_on(s, target_k, "Enemy"):
             s["units"][m]["spotted"] = True
         ctx.prot.append(f"Enemies on {target_k} Spotted: remove Unspotted markers [8.5]")
+        fire.shift_on_spotted(s, target_k, ctx.prot)
         fire.open_fire(s, ctx.prot)
         s["last_attempt"] = None
     else:
@@ -1865,6 +1866,16 @@ def _order_shift_fire(s, ctx):
         e = s["units"][n]
         if not fire.is_firing(e) and geometry.in_range(s, e, target_card) and geometry.los(s, card_id, target_card)[0]:
             e["target"] = target_card
+    if not any(
+        e["side"] == "US" and e["card"] == card_id and e.get("target") == target_card and fire.is_firing(e)
+        for e in s["units"].values()
+    ):
+        # L691: a Shift Fire that no firing unit of the card can follow would only be a Cease Fire in disguise
+        raise rules.Violation(
+            f"Shift Fire to {target_card}: no firing unit on {card_id} has LOS and range to it "
+            f"({'; '.join(x for x in ctx.prot if 'ceases fire instead' in x)}); use Cease Fire (4.2.4k) or another "
+            f"target [RULE 6.3.3 p.43, 6.1.2 p.39]"
+        )
     if ceased:
         # [RULE 6.1.1 p.39, 6.3.5 p.44] a unit that cannot fire along the new PDF opens fire at once on an enemy it
         # can target, which places a second PDF

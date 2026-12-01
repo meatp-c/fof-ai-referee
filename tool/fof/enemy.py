@@ -157,7 +157,7 @@ def grenade_target_check(s, target_card, target_unit_name, attacker):
 NA, SC, FB = "No Action", "Move into or Seek Cover", "Fall Back"
 GA, GCF = "Grenade Attack", "Grenade Attack (or Concentrate Fire)"
 ACF, ADV, INF = "Attempt to Concentrate Fire", "Advance Straight Ahead", "Infiltrate towards closest opposing unit"
-NO_SHIFT = "No Action (Shift PDF not possible)"
+NO_SHIFT = "Shift PDF (not possible without a VOF: draw again)"  # L689 [RULE 8.6.2 p.66, K79]
 REC = "Attempt to Reconstitute Squad"
 VOF_RANK = {"S": 0, "A/S": 1, "A": 2}  # firepower order for 6.5.2
 SNIPER_FORTIFICATIONS = ("Foxholes", "Trench", "Bunker", "Pillbox", "Deep Bunker", "Cave")
@@ -331,7 +331,7 @@ CHART = {
     ),
     "Z7_leader": Row(
         "Z7 Leader with Rifle Grenade under fire from a direction other than his card's PDF (as G!, target {rifle_grenade_target}; "
-        "Shift PDF lapses without a VOF = No Action) [8.9 p.67, K28]",
+        "Shift PDF is not possible without a VOF: draw again, 8.6.2) [8.9 p.67, K28, K79]",
         ("5", "5", "4"),
         (
             {"1": NA, "2": GA, "3": NO_SHIFT, "4-5": FB},
@@ -1272,13 +1272,14 @@ def _enemy_shift(s, ctx):
             if not _los[0]
             else ("out of range" if not geometry.in_range(s, ctx.e, target) else "no valid target")
         )
-        ctx.prot.append(
-            f"{ctx.n}: Shift PDF to {target} not possible ({reason}); fire continues [Enemy Activity Chart: 'Shift Fire if possible', 9.2.1]"
+        # L689 (K79) [RULE 8.6.2 p.66] 'If a result is drawn ... that an enemy unit cannot legally perform, redraw'
+        raise rules.Violation(
+            f"{ctx.n}: Shift PDF to {target} not possible ({reason}): try another card the fire comes from; if none "
+            f"works, draw the activity R# again and book that result [RULE 8.6.2 p.66, K79]"
         )
-    else:
-        ctx.e["target"] = target
-        ctx.e.pop("concentrated", None)
-        ctx.prot.append(f"{ctx.n} shifts its PDF to {target} [Chart, 6.3.3]")
+    ctx.e["target"] = target
+    ctx.e.pop("concentrated", None)
+    ctx.prot.append(f"{ctx.n} shifts its PDF to {target} [Chart, 6.3.3]")
 
 
 def _is_shift(s, ctx):
@@ -1666,6 +1667,10 @@ def cmd_enemy_action(s, args):
         raise rules.Violation(f"{n} is an immobile AT gun: draw the result again [RULE 8.12 p.68]")
     origin_card = e["card"]
     under_vof = fire.vof_against(s, e["card"], "Enemy") is not None
+    if a.startswith(NO_SHIFT.lower()):
+        raise rules.Violation(
+            f"{n} has no VOF to shift: draw the activity R# again and book that result [RULE 8.6.2 p.66, K79]"
+        )
     ctx = EnemyActionCtx(a=a, action=action, e=e, n=n, o=o, prot=prot, under_vof=under_vof, origin_card=origin_card)
     for test, handler in ENEMY_ACTION_HANDLERS:
         if test(s, ctx):

@@ -270,7 +270,7 @@ DEFAULT_OPTIONS = {
     "U10_staging_radio_over_hill": (False, "Staging Area radios only to the adjacent cards of row 1 (wording of 2.5)"),
     "U11_plt_mtr_via_hub": (
         True,
-        "two SCR536 other than the CO HQ talk to each other if both have a connection to the CO HQ (reading a)",
+        "two SCR536 other than the CO HQ talk to each other if both have a connection to the CO HQ (reading a; example of 4.3.5 p.29, K78)",
     ),
     "U12_mortar_range": ("C-L", "Range 'C-L' = Close to Long"),
     "U12_indirect_under_gi": (False, "Indirect Lay not allowed under General Initiative (reading a)"),
@@ -306,7 +306,7 @@ DEFAULT_OPTIONS = {
     ),
     "U21_pyro_all_units": (
         True,
-        "Signal applies to all units with LOS, including higher-ranking HQs (wording of 4.4.1; a rules forum ruling says otherwise)",
+        "Signal applies to all units with LOS, including higher-ranking HQs (wording of 4.4.1; K77, rules forum)",
     ),
     "U22_ammo_empty_in_clean_up": (
         True,

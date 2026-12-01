@@ -1150,6 +1150,22 @@ def _given_place(s, u, k, card_id, dir_name, hi):
     return False
 
 
+def _units_between_extension(s, u, card_id, dr, dc, d, pk):
+    """[RULE 8.4.3 p.63-64, example 1] A new card behind occupied cards is no valid placement for a unit that places
+    a PDF: it does not fire through units of either side. An H-rated or tripod weapon could fire over them from a
+    Hill, so its card is still drawn (L686)."""
+    no_pdf = u.get("place") == "max_los" or not pk.get("place_vof", True) or not u.get("vof_rating")
+    if d == 1 or no_pdf or state.is_mortar(u) or u.get("vof_rating") == "H" or u.get("tripod"):
+        return None
+    t = state.card(s, card_id)
+    for i in range(1, d):
+        b = geometry.card_at(s, t["row"] + dr * i, t["column"] + dc * i)
+        if b and state.units_on(s, b):
+            side = "friendly" if state.units_on(s, b, "US") else "own enemy"
+            return f"{side} units on {b} lie in between (8.4.3)"
+    return None
+
+
 def _scan_direction(s, u, card_id, dir_name, hi, pk):
     """Walk the cards of one direction from the trigger card [8.4.2, 8.4.3]. Returns (candidates, missing, reasons):
     the valid cards in order, the (row, column) of a card a map extension could add [8.4.5], and for every other card
@@ -1162,22 +1178,25 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
     no_pdf = not pk.get("place_vof", True) and not _is_spotter(u)
     # LOS still open up to the last existing card? A package without PDF needs the trigger's view: out of its own
     # Incoming/Smoke there is none, so no card is added for it either (K70)
-    los_ok, last = not (no_pdf and geometry.blocks_los(trigger_card, False, s)), card_id
+    blind = no_pdf and geometry.blocks_los(trigger_card, False, s)
+    # [RULE 8.4.5 p.65 'Keep drawing out to max range if there is a chance that hills ... could provide LOS'; rules
+    # forum, K75] reading a: a card that blocks the view ends neither the walk nor the extension (L686)
+    to_range = state.option(s, "U19_extend_to_range")
+    los_ok, last = not blind, card_id
     for d in [1] if m == "close" else range(1, hi + 1):
         row, col = trigger_card["row"] + dr * d, trigger_card["column"] + dc * d
         place_id = geometry.card_at(s, row, col)
         if place_id is None:
-            # extension only if a new card there could have LOS: chain so far in LOS and
-            # (reading a: always, Hill possible) or (reading b: the last card lets LOS pass through it) [8.4.5, U19]
+            # extension only if a new card there could have LOS: (reading a: always, Hill possible) or (reading b:
+            # chain so far in LOS and the last card lets LOS pass through it) [8.4.5, U19]
             # L639: at Limited Visibility a new, unlit card beyond 1 card is never in LOS [5.4, 8.4.5]
-            if (
-                los_ok
+            between = _units_between_extension(s, u, card_id, dr, dc, d, pk)
+            if between:
+                reasons.append(f"row {row} column {col}: no map extension, {between}")
+            elif (
+                (not blind if to_range else los_ok)
                 and not (d > 1 and s.get("sight") == "limited")
-                and (
-                    d == 1
-                    or state.option(s, "U19_extend_to_range")
-                    or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False
-                )
+                and (d == 1 or to_range or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False)
             ):
                 missing = (row, col)
             else:
@@ -1193,7 +1212,7 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
             los_ok, why = geometry.los(s, place_id, card_id, hb=us_height)
         if not los_ok:
             reasons.append(f"{place_id}: no LOS ({why})")
-            if d > 1:
+            if d > 1 and not to_range:
                 break
             continue
         reason = check_placement(s, u, place_id, card_id, pk)
