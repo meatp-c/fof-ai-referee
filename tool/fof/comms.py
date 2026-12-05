@@ -242,7 +242,7 @@ def action_allowed(recipient: state.Unit, target_name: str, action_id: str) -> N
 
 def experience(e: state.Unit) -> str:
     if state.is_lat(e):
-        return rules.LAT_EXPERIENCE[e["type"]]
+        return rules.lat_experience(e["type"], e)
     if state.fire_team_side(e):
         return "Green"
     return e.get("experience", "Line")

@@ -41,6 +41,7 @@ def under_fire(s, e):
     return (
         fire.vof_against(s, e["card"], "Enemy", ignore_mines=True) is not None
         or bool(e.get("mine_hit"))
+        or bool(e.get("booby_trap"))
         or bool(e.get("grenade"))
     )
 
@@ -175,6 +176,7 @@ def _auto(label, action=NA):
 
 
 CHART = {
+    "GP": _auto("CSR 4 Grenade Preference: both sides on the card, Grenade Attack", GA),
     # LAT/Pinned hierarchy without Leader; with_leader = the 'With Leader' column [8.9]
     "P1": Row(
         "P1 Pinned, opponent on card, without cover",
@@ -510,7 +512,7 @@ class _Situation:
 
     @property
     def _target_marker(self):
-        return self.s.get("enemy_target", {}).get(self.e.get("type_name"))
+        return self.s.get("enemy_target", {}).get(target_key(self.e))
 
     @property
     def rounds(self):
@@ -541,6 +543,21 @@ CAMPAIGN_ROWS = (
     ("SP0", lambda c: c.e.get("spotter") and c.e.get("missions", 0) <= 0),
     ("SP2", lambda c: c.e.get("spotter") and not c.spotter_target),
     ("SP1", lambda c: c.e.get("spotter")),
+)
+
+# L705 [Heartbreak Ridge CSR 4 p.13] 'If both sides occupy a card, any enemy good order units, Unpinned Assault Teams,
+# or Unpinned Fire Teams will automatically attempt a Grenade Attack as their activity check.'
+PREFERENCE_ROWS = (
+    (
+        "GP",
+        lambda c: (
+            c.s.get("grenade_preference")
+            and c.opp
+            and not c.pinned
+            and not c.e.get("vehicle")
+            and c.unit_type not in ("Litter Team", "Paralyzed Team")
+        ),
+    ),
 )
 
 LAT_ROWS = (
@@ -655,6 +672,8 @@ def enemy_row(s, n):
     the With Leader column (8.9), the Offensive hierarchy (counterattack), G! unit without PDF, Leader with Rifle
     Grenades. Returns (row text, R# column, {R# band: action})."""
     sit = _Situation(s, n)
+    if _first_row(PREFERENCE_ROWS, sit):
+        return chart_row(sit, "GP")
     offensive = s.get("enemy_tactic") in OFFENSIVE_TACTICS
     if state.is_campaign(s) or offensive:
         key = _first_row(CAMPAIGN_ROWS, sit)
@@ -789,17 +808,38 @@ def _enemy_call_for_fire(s, ctx):
     target = ctx.o.get("--target")
     if not target:
         raise rules.Violation("--target=<card by priority (enemycheck)>")
-    marker_card = s.get("enemy_target", {}).get(ctx.e.get("type_name"))
+    marker_card = s.get("enemy_target", {}).get(target_key(ctx.e))
+    if ctx.o.get("--short") == "yes":
+        # L717 [RULE 7.16.4 p.59 'The "Short" draw takes precedence over any other draw made in that call for fire
+        # ... place the Pending Fire Mission marker one card closer to the observer along its LOS'; rules forum: a
+        # Short is a failed call, no Target marker is placed or moved, the mission is fired and used up]
+        from . import fire_support  # local: fire_support imports enemy
+
+        place = fire_support.short_place(s, ctx.e, target, ctx.o)
+        state.card(s, place).setdefault("external", []).append(
+            {"type": "Pending", "value": ctx.e.get("fm_value", -3), "source": ctx.n, "side": "Enemy"}
+        )
+        ctx.e["missions"] -= 1
+        hit = state.units_on(s, place)
+        ctx.prot.append(
+            f"{ctx.n}: Short! The Pending Fire Mission ({ctx.e.get('fm_value', -3):+d}) lands on {place} instead of "
+            f"{target}"
+            + (f", on {', '.join(hit)}" if hit else ", an empty card")
+            + f"; the enemy Target marker stays where it is; becomes active in 3.7.1; {ctx.e['missions']} mission(s) "
+            "left [7.16.4 p.59, 8.10 p.68, rules forum]"
+        )
+        return
     if ctx.o.get("--success") not in ("yes", "no"):
         raise rules.Violation(
-            f"Call for Fire: {ctx.e.get('card_sequence', 3) + (1 if marker_card == target else 0)} cards, Burst symbol; --success=yes|no [8.10 p.68]"
+            f"Call for Fire: {ctx.e.get('card_sequence', 3) + (1 if marker_card == target else 0)} cards, Burst symbol; "
+            "--success=yes|no, on 'Short' --short=yes [8.10 p.68, 7.16.4 p.59]"
         )
     if ctx.o["--success"] == "yes":
         state.card(s, target).setdefault("external", []).append(
             {"type": "Pending", "value": ctx.e.get("fm_value", -3), "source": ctx.n, "side": "Enemy"}
         )
         ctx.e["missions"] -= 1
-        s.setdefault("enemy_target", {})[ctx.e.get("type_name")] = target
+        s.setdefault("enemy_target", {})[target_key(ctx.e)] = target
         ctx.prot.append(
             f"{ctx.n}: Pending Fire Mission ({ctx.e.get('fm_value', -3):+d}) on {target}, enemy Target marker moved there; becomes active in 3.7.1; {ctx.e['missions']} mission(s) left [8.10 p.68, 3.7.1]"
         )
@@ -833,7 +873,7 @@ def _enemy_advance(s, ctx):
         target = ctx.o.get("--target")
         if (
             not target
-            or not geometry.adjacent(s, ctx.e["card"], target)
+            or not geometry.step_ok(s, ctx.e["card"], target)
             or (state.card(s, target).get("staging") and not state.option(s, "U24_assault_in_staging"))
         ):
             raise rules.Violation(
@@ -998,7 +1038,7 @@ def _enemy_fall_back(s, ctx):
                 + " (priority: card outside every US LOS; highest cover value incl. available cover markers; random on a tie) [8.6.3]"
             )
         state.card(s, target)
-        if not geometry.adjacent(s, ctx.e["card"], target):
+        if not geometry.step_ok(s, ctx.e["card"], target):
             raise rules.Violation(f"{target} not adjacent to {ctx.e['card']}")
         commands.diagonal_pdf_check(s, ctx.e, target)  # [RULE 5.1.2 p.32]
         if not best and restricted_mover(ctx.e):
@@ -1029,9 +1069,9 @@ def fall_back_offmap(s, e):
         return None
     empty = [
         state.card_id(c["row"] + 1, column)
-        for column in (c["column"] - 1, c["column"], c["column"] + 1)
+        for column in ((c["column"],) if s.get("no_diagonal") else (c["column"] - 1, c["column"], c["column"] + 1))
         if geometry.card_at(s, c["row"] + 1, column) is None
-    ]
+    ]  # L702: without diagonal movement only the card straight behind counts
     return f"at the enemy edge, no card at {', '.join(empty)}" if empty else None
 
 
@@ -1058,7 +1098,19 @@ def _grenade_mode(s, ctx):
     )
     rg = leader_rg_target(s, ctx.n) if (state.is_campaign(s) and has_grenade and not grenade_pb) else None  # [8.9]
     g_firing = has_grenade and e.get("vof_rating") == "G" and fire.is_firing(e)  # Mortar Team with its own PDF
-    grenade_ok = grenade_pb or g_without_pdf or bool(rg) or g_firing
+    # L704 [Heartbreak Ridge CSR 4 p.13] 'While firing downhill at Close Range, any activity check of "Grenade Attack
+    # (or Concentrate Fire)" is carried out as a downhill Grenade Attack ... Exception: Machine Gun teams do not
+    # attempt downhill grenade attacks unless they are out of ammunition.'
+    mg = (combat.ammo(e) or {}).get("type") == "MG" and combat.ammo(e).get("points", 0) > 0
+    ctx.downhill = bool(
+        has_grenade
+        and not grenade_pb
+        and not g_firing
+        and not mg
+        and fire.is_firing(e)
+        and grenades.downhill_hand_grenade(s, e, fire.effective_fire_target(s, ctx.n))
+    )
+    grenade_ok = grenade_pb or g_without_pdf or bool(rg) or g_firing or ctx.downhill
     if has_grenade and "concentrate" not in ctx.a and not grenade_ok:
         raise rules.Violation(
             f"{ctx.n}: Grenade Attack only against a Point Blank target or as a G!/Rifle Grenade unit; at range the "
@@ -1078,7 +1130,13 @@ def _grenade_prompt(s, ctx, mode, grenade_pb):
         f"{enemy_attempt_cards(s, ctx.e, concentrate)} cards "
         f"(base 2, experience {comms.experience(ctx.e)}{', Leader +1' if leader_cards(s, ctx.e) else ''}{', tripod +1' if concentrate and ctx.e.get('tripod') else ''}), "
         f"{'Crosshairs' if concentrate else 'Grenade symbol'}; --success=yes|no --unit=<target unit or cover stack>{largest_target_note(s, ctx.e)} [7.10, 7.11, 8.9] "
-        + grenades.draw_watch(s, "cf" if concentrate else "grenade", ctx.e, ranged=mode == "grenade" and not grenade_pb)
+        + grenades.draw_watch(
+            s,
+            "cf" if concentrate else "grenade",
+            ctx.e,
+            ranged=mode == "grenade" and not grenade_pb and not ctx.downhill,
+        )
+        + (" Downhill hand grenades at Close Range: target as at Point Blank [CSR 4]" if ctx.downhill else "")
     )
 
 
@@ -1192,7 +1250,13 @@ def _enemy_grenade_concentrate(s, ctx):
         and (ctx.e.get("vof_rating") == "G" or ctx.e.get("grenade_ranged"))
     ):
         combat.ammo_use(s, ctx.n, ctx.e, 1, "Grenade Attack at range", ctx.prot)
-    jammed = state.is_campaign(s) and ctx.o.get("--jam") == "yes" and not grenade_pb and grenades.jam_prone(ctx.e)
+    jammed = (
+        state.is_campaign(s)
+        and ctx.o.get("--jam") == "yes"
+        and not grenade_pb
+        and not ctx.downhill  # K85: no Jam for hand grenades
+        and grenades.jam_prone(ctx.e)
+    )
     if jammed:
         grenades.jam(s, ctx.n, ctx.prot)
         ctx.o["--success"] = "no"
@@ -1501,7 +1565,7 @@ def _is_remove(s, ctx):
 def _enemy_move_towards(s, ctx):
     """cmd_feindaktion: 'move towards' in a"""
     target = ctx.o.get("--target")
-    if not target or not geometry.adjacent(s, ctx.e["card"], target):
+    if not target or not geometry.step_ok(s, ctx.e["card"], target):
         raise rules.Violation(
             "Move towards closest Casualty: --target=<adjacent card towards the closest Casualty> [LAT/Pinned Hierarchy]"
         )
@@ -1529,7 +1593,7 @@ def _diagonal_free(s, e, target):
 
 def closest_opponent_cards(s, e):
     """[Enemy Activity Chart 'Infiltrate towards closest opposing unit'; rules forum '"Closest" means
-    closest ... equally distant you have to randomize', UrineJoeGarin 3488797 'draw a R#']: nearest opponent-occupied cards
+    closest ... equally distant you have to randomize', 'draw a R#']: nearest opponent-occupied cards
     and, per card, the adjacent cards that bring the unit closer."""
     opp = state.opponent_of_side(e["side"])
     occ = sorted(
@@ -1547,7 +1611,7 @@ def closest_opponent_cards(s, e):
         steps = sorted(
             a
             for a in s["cards"]
-            if geometry.adjacent(s, e["card"], a)
+            if geometry.step_ok(s, e["card"], a)
             and not s["cards"][a].get("outside")
             and geometry.distance(s, a, k) < d0
             and _diagonal_free(s, e, a)  # [RULE 5.1.2 p.32] no diagonal step across a PDF
@@ -1568,7 +1632,7 @@ def _enemy_infiltrate(s, ctx):
             + (f" - choose by R# column {len(cands)}" if len(cands) > 1 else "")
             + "; then the step card (R# if several); give --target=<card> [Chart, rules forum, L168]"
         )
-    if not geometry.adjacent(s, ctx.e["card"], target):
+    if not geometry.step_ok(s, ctx.e["card"], target):
         raise rules.Violation(f"{target} is not adjacent to {ctx.e['card']} [RULE 5.1.2 p.31]")
     steps = {st for _k, sts in closest_opponent_cards(s, ctx.e) for st in sts}
     if steps and target not in steps:  # the step towards the closest opponent, as Fall Back checks
@@ -1622,6 +1686,7 @@ class EnemyActionCtx:
     prot: list = dataclasses.field(default_factory=list)  # protocol lines
     under_vof: bool = False  # the unit's card is under friendly VOF
     origin_card: typing.Optional[str] = None  # card before the action
+    downhill: bool = False  # hand grenades downhill at Close Range (L704)
 
 
 ENEMY_ACTION_HANDLERS = [
@@ -1737,6 +1802,24 @@ def remove_enemy(s, n, prot, reason="", pc=False, moved=False):
         fire.open_fire(s, prot)
 
 
+def target_key(e):
+    """Key of the enemy Target marker of a Spotter in s['enemy_target']: its counter type, or the marker named by
+    the setup ('target_key', e.g. the Heavy Artillery Target marker of an event Spotter, L712)."""
+    return e.get("target_key") or e.get("type_name")
+
+
+def remove_spotter(s, n, prot, reason):
+    """A Spotter leaves the map by an event; its Target marker goes with the last Spotter of its kind (7.16.5,
+    8.10). A fire mission already called stays."""
+    key = target_key(s["units"][n])
+    remove_enemy(s, n, prot, reason=reason)
+    if key in s.get("enemy_target", {}) and not any(
+        e["side"] == "Enemy" and e.get("spotter") and target_key(e) == key for e in s["units"].values()
+    ):
+        card_id = s["enemy_target"].pop(key)
+        prot.append(f"Remove the enemy Target marker ({key}) from {card_id}")
+
+
 def ammo_lost(e, name, prot):
     """(the player 09.10.2026): remove the ammo marker of a counter removed from the board; 5.1.6E only drops Assets and
     Casualties, enemy ammo is not captured (rules forum)."""
@@ -1817,7 +1900,7 @@ def spotter_target(s, n):
     ]
     if not candidate:
         return None
-    marker_card = s.get("enemy_target", {}).get(e.get("type_name"))
+    marker_card = s.get("enemy_target", {}).get(target_key(e))
     if marker_card in candidate:
         return marker_card
     st = {k: sum(state.steps(s["units"][m]) for m in state.units_on(s, k, "US")) for k in candidate}
@@ -1929,6 +2012,7 @@ def fall_back_candidates(s, e):
             cands.append(k)
 
     cands = [k for k in cands if _diagonal_free(s, e, k)]  # [RULE 5.1.2 p.32]: no diagonal across a PDF
+    cands = [k for k in cands if geometry.step_ok(s, e["card"], k)]  # L702 [Heartbreak Ridge CSR 3]
     if restricted_mover(e):
         # E90/ [RULE 4.2.5 p.26, 8.6.1C p.66] reading B: Pinned units, Paralyzed and Litter Teams need no
         # friendly-occupied card (8.6.1C), but 'with no VOF on it' still applies

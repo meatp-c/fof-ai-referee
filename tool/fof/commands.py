@@ -595,8 +595,15 @@ def check_move(s, e, n, target_card, action_id):
         )
     if rules.EXPOSED in e["status"]:
         raise rules.Violation(f"{n} is Exposed and may no longer change cards [RULE 5.1.2 p.31]")
-    if not geometry.adjacent(s, e["card"], target_card):
-        raise rules.Violation(f"{target_card} is not adjacent to {e['card']} (diagonal counts too) [RULE 5.1.2 p.31]")
+    if not geometry.step_ok(s, e["card"], target_card):
+        raise rules.Violation(
+            f"{target_card} is not adjacent to {e['card']} "
+            + (
+                "(no diagonal movement in this campaign) [CSR 3, RULE 5.1.2 p.31]"
+                if s.get("no_diagonal")
+                else "(diagonal counts too) [RULE 5.1.2 p.31]"
+            )
+        )
     destination = state.card(s, target_card)
     if destination.get("outside") and e["side"] == "US":
         raise rules.Violation(
@@ -930,12 +937,13 @@ def cmd_late_order(s, args):
 def cmd_correct(s, args):
     """(V22): the board is the master - fix a proven wrong booking instead of editing the JSON by hand.
     correct casualty <card> <+n|-n> [--side=Enemy|US] --reason=<text>"""
-    usage = "correct casualty <card> <+n|-n> [--side=Enemy|US] --reason=.. | correct status <unit> <marker> remove|add --reason=.. | correct grenade <unit> expired <origin card> --reason=.. | correct ammo <unit> <+n|-n> --reason=.. | correct target <unit> <card> --reason=.. | correct number <card> <card number> --reason=.."
+    usage = "correct casualty <card> <+n|-n> [--side=Enemy|US] --reason=.. | correct status <unit> <marker> remove|add --reason=.. | correct grenade <unit> expired <origin card> --reason=.. | correct ammo <unit> <+n|-n> --reason=.. | correct target <unit> <card> --reason=.. | correct number <card> <card number> --reason=.. | correct platoon <unit> <no> --reason=.."
     positional = {
         "casualty": 3,
         "ammo": 3,
         "target": 3,
         "number": 3,
+        "platoon": 3,
         "status": 4,
         "grenade": 4,
     }  # subwords: grenade, ammo, target
@@ -945,6 +953,21 @@ def cmd_correct(s, args):
     o = options.parse_opts(args[positional[args[0]] :])
     if not o.get("--reason"):
         raise rules.Violation("give --reason=<text> (source of the correction, e.g. counter photo, player decision)")
+    if args[0] == "platoon":
+        # L701: an assignment the setup missed although the board shows it (2.3.2/2.3.3)
+        n, plt = args[1], args[2]
+        e = state.unit(s, n)
+        if plt not in {
+            str(x.get("platoon")) for x in s["units"].values() if x.get("type") == "HQ" and x.get("level") == "PLT"
+        }:
+            raise rules.Violation(f"No platoon {plt}")
+        e["platoon"] = plt
+        if n in s.get("setup_units", {}):
+            s["setup_units"][n]["platoon"] = plt
+        txt = f"Correction {n}: assigned to platoon {plt} for the whole mission ({o['--reason']})"
+        state.save_state(s, txt, "2.3.3 p.10")
+        briefing.print_board([txt], s)
+        return
     if args[0] == "number":
         # the printed number of a terrain card, read wrongly when the card was entered
         c = state.card(s, args[1])
@@ -1346,13 +1369,16 @@ def _order_convert_team(s, ctx):
     _check_convert_team(s, ctx)
     if fire.vof_against(s, ctx.recipient["card"], ctx.recipient["side"]) is None or ctx.success == "yes":
         ctx.recipient["type"] = to_
-        ctx.recipient["experience"] = rules.LAT_EXPERIENCE[to_]
+        ctx.recipient["experience"] = rules.lat_experience(to_, ctx.recipient)
         combat.set_lat_values(ctx.recipient, to_)
         ctx.prot.append(
             f"{ctx.target_name} becomes {to_} (swap counter)"
             + ("" if ctx.success == "yes" else ", automatic without VOF")
             + " [6.5.1]"
         )
+        if ctx.action_id == "4.2.3c" and ctx.recipient["side"] == "US" and campaign.xp_table(s, "lat_rallied"):
+            # L713 [Heartbreak Ridge p.12 'Successfully rally a Paralyzed or Litter Team to a Fire/Assault Team: 1']
+            campaign.book_xp(s, campaign.xp_table(s, "lat_rallied"), f"{ctx.target_name} rallied to a {to_}", ctx.prot)
         _fire_after_conversion(s, ctx)
     else:
         ctx.prot.append(f"{ctx.target_name}: conversion failed")
@@ -1459,6 +1485,8 @@ def _order_supplement_squad(s, ctx):
         raise rules.Violation(
             "Supplement: Unpinned Fire/Assault Team plus Good Order squad with 2-3 steps on the same card [RULE 4.2.3h p.24]"
         )
+    if bool(q.get("katusa")) != bool(ctx.recipient.get("katusa")):
+        raise rules.Violation(f"Supplement of {sq} by {ctx.target_name}: {rules.KATUSA_MIX} [{rules.KATUSA_REF}]")
     q["steps"] = state.steps(q) + 1
     # the team leaves play through remove_from_play (radio to the squad, Casualties/Assets onto the card)
     combat.remove_from_play(s, ctx.target_name, ctx.prot, f"joins {sq} [4.2.3h p.24]", successor=sq)
@@ -1487,6 +1515,9 @@ def _check_reconstitute_squad(s, ctx):
             or lat["card"] != ctx.recipient["card"]
         ):
             raise rules.Violation(f"{t}: only Unpinned Fire/Assault Teams on the same card [RULE 4.2.3i p.24]")
+    kat = bool(s.get("setup_units", {}).get(sq, {}).get("katusa"))
+    if any(bool(s["units"][t].get("katusa")) != kat for t in teams):
+        raise rules.Violation(f"Reconstitute {sq}: {rules.KATUSA_MIX} [{rules.KATUSA_REF}]")
     most = min(4, s.get("setup_units", {}).get(sq, {}).get("steps", 4))
     if not 2 <= len(teams) <= most:
         raise rules.Violation(
@@ -1495,7 +1526,10 @@ def _check_reconstitute_squad(s, ctx):
     if ctx.o.get("--experience"):
         level = rules.experience_value(ctx.o["--experience"], "--experience")
     else:  # [RULE 6.5.2 p.49] 'Line for Assault Teams, Green for all others' and table 12.6
-        level = campaign.experience_from_steps([rules.LAT_EXPERIENCE[s["units"][t]["type"]] for t in teams]) or "Green"
+        level = (
+            campaign.experience_from_steps([rules.lat_experience(s["units"][t]["type"], s["units"][t]) for t in teams])
+            or "Green"
+        )
     return teams, sq, level
 
 
@@ -1949,6 +1983,10 @@ def _order_4_2_1d(s, ctx):
         ctx.recipient["type"] == "Staff" or (target_platoon and ctx.recipient.get("platoon") == target_platoon)
     ):
         raise rules.Violation(f"Recipient: CO Staff or a Good Order step of platoon {target_platoon} [RULE 6.5.2 p.49]")
+    if ctx.recipient.get("katusa"):
+        raise rules.Violation(
+            f"{ctx.target_name}: 'KATUSA steps cannot be used to reconstitute a Platoon HQ' [{rules.KATUSA_REF}]"
+        )
     hq_back(s, hq_n, ctx.recipient, ctx.prot)
     hand_over_step(s, ctx.target_name, ctx.prot, team_option(ctx.o, "Fire"))
 
@@ -2248,7 +2286,7 @@ def apply_skill(s, ctx):
             n_cards, _who, _base = comms.card_count(
                 s, action_id, ctx.orig if action_id.startswith("4.2.3") else recipient, recipient
             )
-            ranged = action_id == "4.2.4d" and o.get("--target", recipient["card"]) != recipient["card"]
+            ranged = action_id == "4.2.4d" and grenades.is_ranged(s, recipient, o)
             raise rules.Violation(
                 f"Skill {skill}: success is certain, but draw {n_cards} Action cards for Critical Hit/Jam; then repeat with --critical=yes|no"
                 + (" --jam=yes|no" if grenades.jam_prone(recipient) and (action_id == "4.2.4b" or ranged) else "")
@@ -2407,10 +2445,10 @@ def draw_prompt(s, ctx):
         + f" [RULE 4.2 p.21, {ctx.rule}]"
     )
     kind = {"4.2.4b": "cf", "4.2.4d": "grenade", "4.2.4i": "cff", "4.2.4a": "spot"}.get(action_id, "other")
-    ranged = action_id == "4.2.4d" and o.get("--target", recipient["card"]) != recipient["card"]
+    ranged = action_id == "4.2.4d" and grenades.is_ranged(s, recipient, o)
     watch = grenades.draw_watch(s, kind, recipient, ranged, skill=bool(ctx.skill_text))
     if kind == "cff" and o.get("--target") in s["cards"] and "Illum" not in (agency or ""):
-        watch = "; ".join(x for x in (watch, fire_support.cff_friendly_fire(s, recipient, o["--target"])) if x)
+        watch = "; ".join(x for x in (watch, fire_support.cff_friendly_fire(s, recipient, o["--target"], agency)) if x)
     return msg + (" " + watch if watch else "")
 
 

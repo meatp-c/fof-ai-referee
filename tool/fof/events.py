@@ -116,7 +116,7 @@ def cmd_event(s, args):
 
 def _friendly_situation_report(s, ev, o, prot, i):
     co = s.get("co_hq")
-    n = 3 if i == "situation_report" else 2
+    n = ev.get("commands") or (3 if i == "situation_report" else 2)  # Heartbreak Ridge 'Comm Failure': 3 (L711)
     s["event_task"] = {"id": i, "commands": n, "turn": s["turn"], "star": ev.get("star")}
     if i == "comm_trouble":
         s["bn_unavailable"] = s["turn"]
@@ -309,6 +309,266 @@ def _friendly_units_enter(s, ev, o, prot, i):
     fire.open_fire(s, prot)
 
 
+def _friendly_flank_pinned(s, ev, o, prot, i):
+    """L697 [Naktong M6 p.38] 'Flank Company Pinned Down: Randomly add a column to the left or right and shift your
+    boundary on that side to include the new column. Add PC markers appropriate to each row. (These count towards
+    the mission objectives to clear rows 1 & 2).'"""
+    side = str(o.get("--side") or "").lower()
+    if side not in ("left", "right"):
+        raise rules.Violation(
+            "Flank Company Pinned Down: draw the side, R# column 2 (1 = left, 2 = right), and repeat with "
+            "--side=left|right [Naktong M6 p.38]"
+        )
+    inside = {k: c for k, c in s["cards"].items() if not c.get("staging") and not c.get("outside")}
+    cols = [c["column"] for c in inside.values()]
+    col = (min(cols) - 1) if side == "left" else (max(cols) + 1)
+    if not 0 <= col <= 9:
+        raise rules.Violation(f"Column {col}: card ids are not unique beyond columns 0 to 9; not supported")
+    start = s.setdefault("pc_start", {})
+    new, kept = [], []
+    for r in sorted({c["row"] for c in inside.values()}):
+        row = [k for k, c in inside.items() if c["row"] == r]
+        letters = [start[k] for k in row if start.get(k)]
+        letter = max(set(letters), key=letters.count) if letters else None  # the PC letter of the row, if it has one
+        k = state.card_id(r, col)
+        if k in s["cards"]:  # a card placed there for an enemy package comes inside the boundary
+            s["cards"][k].pop("outside", None)
+            kept.append(k)
+        else:
+            s["cards"][k] = {
+                "terrain": None, "cc": None, "cover_max": None, "cover_draw": None, "edges": None,
+                "elevation": inside[min(row, key=lambda x: abs(inside[x]["column"] - col))].get("elevation", 1),
+                "cover": [], "external": [], "assets": [], "ammo": {}, "pc": None, "row": r, "column": col,
+            }  # fmt: skip
+            new.append(k)
+        if letter:  # counts for Cleared even where an enemy unit already sits and no marker goes down [1.2.7]
+            start[k] = letter
+            if not state.units_on(s, k):
+                s["cards"][k]["pc"] = letter
+    staging = [c for c in s["cards"].values() if c.get("staging")]
+    if staging:
+        s["cards"][f"S{col}"] = {
+            "terrain": "Staging Area", "row": staging[0]["row"], "column": col, "staging": True, "cc": 0,
+            "cover": [], "external": [], "assets": [], "ammo": {}, "pc": None,
+        }  # fmt: skip
+    prot.append(
+        f"New column {col} on the {side}, the {side} boundary now includes it: cards "
+        + ", ".join(f"{k} (PC {s['cards'][k]['pc']})" if s["cards"][k].get("pc") else k for k in new + kept)
+        + (f"; {', '.join(kept)} lay there already" if kept else "")
+        + (f"; Staging Area card S{col}" if staging else "")
+        + "; these cards count for the rows to clear"
+    )
+    if new:
+        prot.append(
+            "Draw a Terrain card for each new card and book it: "
+            + ", ".join(f"fof.py terrain {k} #<card number>" for k in new)
+            + " (a row that lies on Hill cards by the map setup: add --hill=1)"
+        )
+
+
+def occupation(s):
+    """(US-occupied, enemy-occupied, jointly-occupied) map cards [RULE 1.2 'the card can be friendly-occupied,
+    enemy-occupied or jointly-occupied']; the event texts of Heartbreak Ridge use these terms (rules forum, K85:
+    a jointly-occupied card is not a US-occupied card). Staging Area cards are not map cards (reading U17)."""
+    us = {e["card"] for e in s["units"].values() if e["side"] == "US" and e.get("card") in s["cards"]}
+    en = {e["card"] for e in s["units"].values() if e["side"] == "Enemy" and e.get("card") in s["cards"]}
+    us = {k for k in us if not s["cards"][k].get("staging")}
+    return sorted(us - en), sorted(en - us), sorted(us & en)
+
+
+def _friendly_ammo_drop(s, ev, o, prot, i):
+    """L711 [Heartbreak Ridge M1 p.16] 'Machine Gun Ammo: 4 MG Ammo are dropped in the Staging Area. Place on a card
+    of your choice.' / 'RCL/Bazooka Ammo: 2 RCL and 2 Rocket Ammo are dropped in the Staging Area. Place on any cards
+    of your choice.' ev['drop'] = {ammo type: points}."""
+    drop = ev["drop"]
+    cards = options.list_option(o, "--place")
+    if len(cards) == 1:
+        cards = cards * len(drop)
+    if len(cards) != len(drop) or any(k not in s["cards"] or not s["cards"][k].get("staging") for k in cards):
+        raise rules.Violation(
+            f"{ev['text'].split(':')[0]}: --place=<Staging Area card>"
+            + (f"[,<card>] (one card for all, or one per type in the order {', '.join(drop)})" if len(drop) > 1 else "")
+            + f" [{ev.get('source', 'mission event')}]"
+        )
+    for (type_, n), k in zip(drop.items(), cards):
+        depot = state.card(s, k).setdefault("ammo", {})
+        depot[type_] = depot.get(type_, 0) + n
+        prot.append(f"{n} {type_} ammo dropped on {k}: ammo marker on the card, pick it up with 4.2.2h [7.18.3 p.61]")
+
+
+def _friendly_hot_coffee(s, ev, o, prot, i):
+    """L711 [Heartbreak Ridge M1 p.16] 'Hot Coffee!: Any 2 or 3 LAT Steps in the Staging Area reform into a squad, if a
+    squad is available to reform.' The squad comes back as in 6.5.2 (its own counter, experience from the teams)."""
+    lats = [
+        n
+        for n, e in s["units"].items()
+        if e["side"] == "US"
+        and state.is_lat(e)
+        and e.get("card") in s["cards"]
+        and s["cards"][e["card"]].get("staging")
+    ]
+    squads = [
+        n for n in s.get("removed_from_play", []) if (s.get("setup_units", {}).get(n) or {}).get("type") == "Squad"
+    ]
+    if len(lats) < 2 or not squads:
+        prot.append(
+            f"Hot Coffee: no effect ({len(lats)} LAT step(s) in the Staging Area, "
+            f"{len(squads)} squad(s) available to reform)"
+        )
+        return
+    sq = options.text_opt(o, "--squad") if o.get("--squad") else None
+    teams = options.list_option(o, "--from")
+    most = min(3, (s.get("setup_units", {}).get(sq) or {}).get("steps", 3)) if sq else 3
+    if (
+        sq not in squads
+        or not 2 <= len(teams) <= most
+        or len(set(teams)) != len(teams)
+        or any(t not in lats for t in teams)
+    ):
+        raise rules.Violation(
+            f"Hot Coffee: --squad=<{'|'.join(squads)}> --from=<2 or 3 of: {', '.join(lats)}> "
+            f"[{ev.get('source', 'mission event')}]"
+        )
+    kat = bool(s["setup_units"][sq].get("katusa"))
+    if any(bool(s["units"][t].get("katusa")) != kat for t in teams):
+        raise rules.Violation(f"Hot Coffee {sq}: {rules.KATUSA_MIX} [{rules.KATUSA_REF}]")
+    level = (
+        campaign.experience_from_steps([rules.lat_experience(s["units"][t]["type"], s["units"][t]) for t in teams])
+        or "Green"
+    )
+    first = s["units"][teams[0]]
+    orig = copy.deepcopy(s["setup_units"][sq])
+    for k in ("assets", "radio", "ammo", "skills", "grenade", "concentrated"):
+        orig.pop(k, None)
+    s["removed_from_play"].remove(sq)
+    s["units"][sq] = {
+        **orig, "experience": level, "card": first["card"], "area": "open", "status": [], "steps": len(teams),
+        "target": None,
+    }  # fmt: skip
+    for t in teams:
+        combat.remove_from_play(s, t, prot, f"reformed into {sq} (Hot Coffee)", successor=sq)
+    prot.append(
+        f"{sq} back in play on {first['card']} with {len(teams)} steps, experience {level} (Multi-Step Unit Experience "
+        "Chart from the teams) [6.5.2 p.49]"
+    )
+
+
+def _friendly_working_party(s, ev, o, prot, i):
+    """L711 [Heartbreak Ridge M1 p.16] 'Working Party: Detach 2 non-paralyzed steps from the company for the rest of
+    the mission. Place them on the Command Display. They can be used for reconstitution at their original Experience
+    Level at the end of the mission.' Kept like guard steps (8.15): they return between missions."""
+    who = options.list_option(o, "--who")
+    pool = [
+        n
+        for n, e in s["units"].items()
+        if e["side"] == "US" and e["type"] != "Paralyzed Team" and not e.get("vehicle") and not e.get("attachment")
+    ]
+    n_steps = ev.get("steps", 2)
+    counts = {n: who.count(n) for n in who}
+    if len(who) != n_steps or any(n not in pool or c > state.steps(s["units"][n]) for n, c in counts.items()):
+        raise rules.Violation(
+            f"Working Party: --who=<unit>,<unit> ({n_steps} steps of the company, no Paralyzed Team; a unit named twice "
+            f"gives two steps) [{ev.get('source', 'mission event')}]"
+        )
+    team = {"fire": "Fire", "assault": "Assault"}.get(str(o.get("--team") or "fire").lower())
+    if team is None:
+        raise rules.Violation("--team=fire|assault (what the last step of a reduced squad becomes) [6.5.2 p.49]")
+    level = {n: s["units"][n].get("experience") for n in counts}  # the original level, before a squad breaks down
+    for orig in who:
+        n = orig
+        if n not in s["units"]:  # its last step became a team under a new name
+            n = next(m for m, e in s["units"].items() if e.get("origin") == orig)
+        e = s["units"][n]
+        s.setdefault("guards", []).append(
+            {
+                "unit": orig,
+                "experience": level[orig],
+                "card": e["card"],
+                "turn": s["turn"],
+                "prisoners": [],
+                "reason": "Working Party",
+            }  # fmt: skip
+        )
+        prot.append(
+            f"{n}: one step ({level[orig]}) to the Working Party, on the Command Display until the end of the "
+            "mission; returns at this Experience Level"
+        )
+        if state.steps(e) > 1:
+            commands.hand_over_step(s, n, prot, team)
+        else:
+            combat.remove_from_play(s, n, prot, "detached to the Working Party")
+    fire.open_fire(s, prot)
+
+
+def _friendly_keep_pushing(s, ev, o, prot, i):
+    """L711 [Heartbreak Ridge M1 p.16] 'Keep Pushing: Move LOA up 1 row, extending the map at the same elevation,
+    place PC A markers in the new row. Add a Secondary Objective (worth 5 Experience Points if Secured) to Column 2.
+    Redraw if this event has already occurred.'"""
+    if s.get("keep_pushing"):
+        raise rules.Violation(
+            f"Keep Pushing has already occurred (turn {s['keep_pushing']}): redraw the event, a new R# "
+            f"[{ev.get('source', 'mission event')}]"
+        )
+    inside = {k: c for k, c in s["cards"].items() if not c.get("staging") and not c.get("outside")}
+    r = max(c["row"] for c in inside.values()) + 1
+    start = s.setdefault("pc_start", {})
+    new, kept = [], []
+    for col in sorted({c["column"] for c in inside.values()}):
+        k = state.card_id(r, col)
+        if k in s["cards"]:  # a card placed there for an enemy package comes inside the boundary
+            s["cards"][k].pop("outside", None)
+            kept.append(k)
+        else:
+            below = geometry.card_at(s, r - 1, col)
+            s["cards"][k] = {
+                "terrain": None, "cc": None, "cover_max": None, "cover_draw": None, "edges": None,
+                "elevation": (s.get("card_elevation") or {}).get(k) or s["cards"][below].get("elevation", 1),
+                "cover": [], "external": [], "assets": [], "ammo": {}, "pc": None, "row": r, "column": col,
+            }  # fmt: skip
+            new.append(k)
+        start[k] = "A"
+        if not state.units_on(s, k):  # no marker where an enemy unit already sits [1.2.7]; the card still counts
+            s["cards"][k]["pc"] = "A"
+    sec = None  # L721: the event of Mission 2 (p.20) adds the row without a Secondary Objective ("secondary_column": null)
+    if ev.get("secondary_column", 2) is not None:
+        sec = state.card_id(r, ev.get("secondary_column", 2))
+        s.setdefault("objectives", {})["secondary"] = sec
+    s["keep_pushing"] = s["turn"]
+    s["loa"] = f"above row {r}"
+    if s.get("extend_front_rows") is not None:
+        s["extend_front_rows"] = 0  # the one row of CSR 3 is now part of the map
+    prot.append(
+        f"LOA up one row: new row {r} with PC A markers: "
+        + ", ".join(f"{k} (PC A)" if s["cards"][k].get("pc") else f"{k} (enemy there, no marker)" for k in new + kept)
+        + (f"; {', '.join(kept)} lay there already" if kept else "")
+        + (
+            f"; Secondary Objective on {sec} ({campaign.xp_table(s, 'secondary') or 5} Experience Points if Secured)"
+            if sec
+            else ""
+        )
+    )
+    if new:
+        prot.append(
+            "Draw a Terrain card for each new card (same elevation as the row below) and book it: "
+            + ", ".join(f"fof.py terrain {k} #<card number>" for k in new)
+            + (f" ({ev['terrain_note']})" if ev.get("terrain_note") else "")
+        )
+
+
+def _friendly_counter_battery(s, ev, o, prot, i):
+    """L711 [Heartbreak Ridge M1 p.16] 'Counter Battery Fire: Remove all NKPA Arty Spotters and Heavy Mortar
+    Spotters.'"""
+    types_ = ev.get("types", ["Arty Spotter", "Hvy Mtr Spotter"])
+    gone = [
+        n for n, e in s["units"].items() if e["side"] == "Enemy" and e.get("type_name") in types_ and e.get("spotter")
+    ]
+    for n in gone:
+        enemy.remove_spotter(s, n, prot, "Counter Battery Fire")
+    if not gone:
+        prot.append("Counter Battery Fire: no Arty Spotter or Heavy Mortar Spotter on the map")
+    fire.open_fire(s, prot)
+
+
 def _friendly_ammo_resupply(s, ev, o, prot, i):
     s["event_ammo"] = s["turn"]
     prot.append(
@@ -322,6 +582,7 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i.endswith("_displacing"), _friendly_displacing),
     (lambda i, ev: i == "checking_up", _friendly_checking_up),
     (lambda i, ev: i == "trouble_flank", _friendly_trouble_flank),
+    (lambda i, ev: i == "flank_pinned", _friendly_flank_pinned),
     (lambda i, ev: i in ("company_ahead", "screaming"), _friendly_company_ahead),
     (lambda i, ev: i == "hold_up", _friendly_hold_up),
     (lambda i, ev: i == "raining", _friendly_raining),
@@ -329,6 +590,11 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i == "screaming_route", _friendly_screaming_route),
     (lambda i, ev: i == "heat", _friendly_heat),
     (lambda i, ev: ev.get("supply"), _friendly_units_enter),
+    (lambda i, ev: ev.get("drop"), _friendly_ammo_drop),
+    (lambda i, ev: i == "hot_coffee", _friendly_hot_coffee),
+    (lambda i, ev: i == "working_party", _friendly_working_party),
+    (lambda i, ev: i == "keep_pushing", _friendly_keep_pushing),
+    (lambda i, ev: i == "counter_battery", _friendly_counter_battery),
     (lambda i, ev: i == "ammo_resupply", _friendly_ammo_resupply),
     (lambda i, ev: i == "flanks_open", lambda s, ev, o, prot, i: defense.flanks_open(s, prot)),
 )
@@ -344,7 +610,12 @@ def friendly_event(s, ev, o, prot):
 
 
 def _enemy_evacuate(s, ev, o, prot, i, without_us):
-    for k in without_us:
+    cards = list(without_us)
+    if ev.get("joint"):
+        # L712 [Heartbreak Ridge M1 p.16 'All casualties in non-US occupied cards are removed'; rules forum, K85]: a
+        # jointly-occupied card is not a US-occupied card, its casualties go as well
+        cards += occupation(s)[2]
+    for k in cards:
         c = s["cards"][k]
         if c.get("casualties_enemy"):
             prot.append(f"{k}: {c['casualties_enemy']} enemy Casualties removed")
@@ -549,8 +820,289 @@ def _enemy_counter_attack(s, ev, o, prot, i, without_us):
     )
 
 
+def _event_unit(ev, key="unit"):
+    u = ev.get(key)
+    if not u:
+        raise rules.Violation(f"Event '{ev['id']}': the setup gives no '{key}' record for the unit to place")
+    return copy.deepcopy(u)
+
+
+def _enemy_reinforcements(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Reinforcements: Add one squad to all NKPA-occupied cards adjacent to
+    US-occupied cards. Place unexposed in Trenches if available. If not, they make Infiltration Attempts on the cards
+    they are reinforcing (CSR 6).'"""
+    from . import contact  # local: contact imports events
+
+    us, en, _joint = occupation(s)
+    cards = [k for k in en if any(geometry.distance(s, k, u) == 1 for u in us)]
+    if not cards:
+        prot.append("Reinforcements: no NKPA-occupied card adjacent to a US-occupied card")
+        return
+    tpl = _event_unit(ev)
+    steps = tpl.get("steps", 3)
+    trench = {
+        k: next((cv for cv in state.free_cover(s, k, side="Enemy", steps=steps) if cv["type"] == "Trench"), None)
+        for k in cards
+    }
+    attempt = [k for k in cards if not trench[k]]
+    results = options.list_option(o, "--success")
+    level = s.get("enemy_experience_attempt") or tpl.get("experience", "Line")
+    n_cards = 2 + {"Green": -1, "Veteran": 1}.get(level, 0)
+    if len(results) != len(attempt) or any(x not in ("yes", "no") for x in results):
+        raise rules.Violation(
+            f"Reinforcements: a squad onto {', '.join(cards)}"
+            + (
+                f"; into a free Trench on {', '.join(k for k in cards if trench[k])}"
+                if len(attempt) < len(cards)
+                else ""
+            )
+            + (
+                f"; Infiltration Attempt on {', '.join(attempt)} in this order: {n_cards} cards each (2, experience "
+                f"{level}), Infiltrate symbol; --success=yes|no[,..] [CSR 6]"
+                if attempt
+                else ""
+            )
+        )
+    new = []
+    for k in cards:
+        u = copy.deepcopy(tpl)
+        if not contact.type_free(s, u):
+            prot.append(f"{k}: no squad counter left in the counter mix, no reinforcement there [8.3 p.62]")
+            if not trench[k]:
+                results.pop(0)
+            continue
+        toward = min(us, key=lambda x: (geometry.distance(s, k, x), x))
+        if trench[k]:
+            name = contact.place_event_unit(
+                s, u, k, toward, "Reinforcements", o, prot, cover_id=trench[k]["id"], ref="CSR 6", aim=False
+            )
+        else:
+            u["infiltration"] = True
+            name = contact.place_event_unit(
+                s,
+                u,
+                k,
+                toward,
+                "Reinforcements",
+                dict(o, **{"--success": results.pop(0)}),
+                prot,
+                ref="CSR 6",
+                aim=False,
+            )
+        if name:
+            new.append(name)
+    s["event_units"] += new  # placed this segment: no Activity Check in the check segment [3.4.1 p.16]
+    contact.contact_tail(s, new, prot)
+
+
+def _enemy_counter_attack_hr(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Counter Attack: Enemy tactics change to Assault for 3 turns (including the
+    current turn). Place PC A markers on all US-occupied cards adjacent to NKPA-occupied cards. Use the Counter
+    Attack Package Chart for contact resolution of all PC A markers during the counter attack.'"""
+    ga = s.get("special_rules", {}).get("counterattack", {})
+    us, en, _joint = occupation(s)
+    cards = [k for k in us if any(geometry.distance(s, k, x) == 1 for x in en)]
+    _place_pc_a(s, cards, prot)
+    until = start_counter_attack(s, ga)
+    prot.append(f"PC marker A on {', '.join(cards) or 'no card'} (US-occupied cards adjacent to NKPA-occupied cards)")
+    prot.append(
+        f"enemy tactic {s['enemy_tactic']} up to and including turn {until}; 'Counter Attack Ends' marker on turn "
+        f"{until + 1}; all PC A markers use the Counter Attack Package Chart"
+    )
+
+
+def _enemy_charge(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Charge!: All NKPA squads and Assault Teams adjacent to US-occupied cards move,
+    Exposed, into the US-occupied card directly along the column they occupy.'"""
+    us, _en, _joint = occupation(s)
+    moved = []
+    for n, e in list(s["units"].items()):
+        if e["side"] != "Enemy" or e["type"] not in ("Squad", "Assault Team") or e.get("on_board"):
+            continue
+        if e["type"] == "Squad" and state.fire_team_side(e):
+            continue
+        c = state.card(s, e["card"])
+        if c.get("staging"):
+            continue
+        # toward the Staging Area first: the enemy charges down at the company
+        target = next(
+            (
+                k
+                for k in (
+                    geometry.card_at(s, c["row"] - 1, c["column"]),
+                    geometry.card_at(s, c["row"] + 1, c["column"]),
+                )
+                if k in us
+            ),
+            None,
+        )
+        if target is None:
+            continue
+        enemy.move_enemy(s, n, target, prot, cover=False, how="charges", rule="mission event Charge!")
+        moved.append(n)
+    s["event_units"] += moved
+    if not moved:
+        prot.append("Charge!: no NKPA squad or Assault Team next to a US-occupied card of its column")
+    else:
+        prot.append(f"These units make no further Activity Check in {enemy.enemy_segments(s)[1]} [3.4.1 p.16]")
+
+
+def _enemy_comm_failure(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Comm Failure: Remove all spotters.'"""
+    gone = [n for n, e in s["units"].items() if e["side"] == "Enemy" and e.get("spotter")]
+    for n in gone:
+        enemy.remove_spotter(s, n, prot, "Comm Failure")
+    if not gone:
+        prot.append("Comm Failure: no Spotter on the map")
+    fire.open_fire(s, prot)
+
+
+def _enemy_ammo_resupply(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Ammo Resupply: All HMGs receive 4 Ammo.'"""
+    n_ammo = ev.get("ammo", 4)
+    done = False
+    for n, e in s["units"].items():
+        m = e.get("ammo")
+        if e["side"] != "Enemy" or not m or not (e.get("tripod") or "HMG" in (e.get("type_name") or "")):
+            continue
+        if state.fire_team_side(e) and not e.get("ooa_flip"):
+            continue  # reduced to its Fire Team side by a Hit: no longer an HMG
+        m["points"] += n_ammo
+        done = True
+        prot.append(f"{n}: +{n_ammo} {m.get('type', 'MG')} ammo (now {m['points']})")
+        if e.get("out_of_ammo") or e.pop("ooa_flip", None):
+            e.pop("out_of_ammo", None)
+            e.pop("ooa_fallback", None)
+            e.pop("ammo_empty", None)
+            if state.fire_team_side(e):
+                e["status"].remove(rules.FIRE_TEAM_SIDE)
+            prot.append(f"{n}: resupplied, back to its HMG side / Out of Ammo marker removed [7.18.3 p.61]")
+    if not done:
+        prot.append("Ammo Resupply: no HMG on the map")
+    fire.open_fire(s, prot)
+
+
+def _enemy_sniper(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] 'Sniper: Randomly select a US-occupied card and place an Unspotted Sniper at
+    the maximum possible range it can open fire on the selected card from (including Point Blank). Place under best
+    available cover or in Basic +1 Cover if there is nothing available.' Direction: straight ahead, as for the
+    packages of the campaign ('Placement direction is always straight ahead')."""
+    from . import contact  # local: contact imports events
+
+    us, _en, _joint = occupation(s)
+    if not us:
+        prot.append("Sniper: no US-occupied card on the map, no effect")
+        return
+    k = o.get("--card")
+    if len(us) == 1:
+        k = us[0]
+    if k not in us:
+        raise rules.Violation(
+            f"Sniper: select the US-occupied card at random, R# column {len(us)}: "
+            + ", ".join(f"{n + 1} = {x}" for n, x in enumerate(us))
+            + "; --card=<card>"
+        )
+    u = _event_unit(ev)
+    if not contact.type_free(s, u):
+        prot.append("Sniper: no Sniper counter left in the counter mix, no effect [8.3 p.62]")
+        return
+    u.update(place="max", _same_card_ok=True)
+    pk = {"name": "Sniper", "place_vof": True, "spotted": False}
+    hi = contact.range_of(u)
+    candidates, missing, _reasons = contact._scan_direction(s, u, k, "Front", hi, pk)
+    if missing and (not candidates or state.option(s, "U19_extend_to_range")):
+        raise rules.Violation(
+            f"Sniper on {k}: card row {missing[0]} column {missing[1]} missing; draw a terrain card and fof.py extend "
+            f"{missing[0]} {missing[1]} <type>, then repeat the event [8.4.5 p.65]"
+        )
+    place = candidates[-1] if candidates else k
+    best = enemy.best_free_cover(s, place, 1)
+    best = enemy.pick_cover(best, o.get("--cover"))
+    if best:
+        u.pop("cover", None)
+        prot.append(
+            f"Sniper on {place} (selected card {k}"
+            + (", Point Blank" if place == k else "")
+            + f"): under the best free cover {best[0]['id']} ({best[0]['type']} +{best[0]['value']})"
+            + (
+                f" (tie with {', '.join(c['id'] for c in best[1:])}: choose by R#, --cover=<id>)"
+                if len(best) > 1
+                else ""
+            )
+        )
+    else:
+        u.update(cover="Basic Cover", cover_value=1)
+        prot.append(f"Sniper on {place} (selected card {k}" + (", Point Blank" if place == k else "") + ")")
+    name = contact.place_event_unit(s, u, place, k, "Sniper", o, prot, cover_id=best[0]["id"] if best else None)
+    if name:
+        s["event_units"].append(name)
+        contact.contact_tail(s, [name], prot)
+
+
+def _enemy_heavy_fire(s, ev, o, prot, i, without_us):
+    """L712 [Heartbreak Ridge M1 p.16] '120mm Mortar (-4 VOF): Place a Pending Fire Mission on the lead US-occupied
+    card in Column 2. Place an Unspotted Heavy Mtr Spotter with two fire missions at max LOS in Basic +1 Cover, and a
+    Heavy Mortar Target marker. The Spotter draws 2 cards for their 2nd fire mission.' / '122mm Artillery (-6 VOF)'
+    with an Arty Spotter; '* No Spotter or Target marker is placed if lead US card is on Row 5.'"""
+    from . import contact  # local: contact imports events
+
+    title = ev["text"].split(":")[0]
+    us, _en, _joint = occupation(s)
+    col = ev.get("column", 2)
+    lead = max((k for k in us if s["cards"][k]["column"] == col), key=lambda k: s["cards"][k]["row"], default=None)
+    if lead is None:
+        prot.append(f"{title}: no US-occupied card in column {col}, no effect")
+        return
+    value = ev["fire"]["value"]
+    u = _event_unit(ev)
+    u.update(place="max_los", spotter=True)
+    pk = {"name": title, "place_vof": True, "spotted": False}
+    with_spotter = s["cards"][lead]["row"] not in s.get("edge_rows", [])
+    place = None
+    if with_spotter and not contact.type_free(s, u):
+        prot.append(f"{title}: no {u['unit']} counter left in the counter mix, a single fire mission only [8.3 p.62]")
+        with_spotter = False
+    if with_spotter:
+        candidates, missing, reasons = contact._scan_direction(s, u, lead, "Front", 3, pk)
+        if missing and (not candidates or state.option(s, "U19_extend_to_range")):
+            raise rules.Violation(
+                f"{title}, Spotter from {lead}: card row {missing[0]} column {missing[1]} missing; draw a terrain card "
+                f"and fof.py extend {missing[0]} {missing[1]} <type>, then repeat the event [8.4.5 p.65]"
+            )
+        if candidates:
+            place = candidates[-1]
+        else:
+            prot.append(
+                f"{title}: no valid card for the Spotter ahead of {lead} ({'; '.join(reasons) or 'no card in LOS'}), "
+                "a single fire mission only"
+            )
+    elif s["cards"][lead]["row"] in s.get("edge_rows", []):
+        prot.append(f"{title}: lead US card {lead} on row {s['cards'][lead]['row']}: no Spotter, no Target marker")
+    source = title
+    if place:
+        var = {
+            "missions": ev["fire"].get("missions", 2),
+            "card_sequence": ev["fire"].get("card_sequence", 2),
+            "value": value,
+        }
+        source = contact.place_event_unit(s, u, place, lead, title, o, prot, var=var) or title
+        if source in s["units"]:
+            s["event_units"].append(source)
+    state.card(s, lead).setdefault("external", []).append(
+        {"type": "Pending", "value": value, "source": source, "side": "Enemy"}
+    )
+    prot.append(f"Pending Fire Mission ({value:+d}) on {lead}; becomes active in 3.7.1 [8.10 p.68, 3.7.1]")
+
+
 ENEMY_EVENTS = (
     (lambda i, ev: i == "evacuate", _enemy_evacuate),
+    (lambda i, ev: i == "reinforcements", _enemy_reinforcements),
+    (lambda i, ev: i == "counter_attack" and ev.get("mode") == "adjacent", _enemy_counter_attack_hr),
+    (lambda i, ev: i == "charge", _enemy_charge),
+    (lambda i, ev: i == "comm_failure", _enemy_comm_failure),
+    (lambda i, ev: i == "ammo_resupply", _enemy_ammo_resupply),
+    (lambda i, ev: i == "sniper", _enemy_sniper),
+    (lambda i, ev: bool(ev.get("fire")), _enemy_heavy_fire),
     (lambda i, ev: i in ("displace_mortars", "displace_leaders", "displace_hmgs"), _enemy_displace),
     (lambda i, ev: i == "displace_tanks", _enemy_displace_tanks),
     (lambda i, ev: i == "rally", _enemy_rally),

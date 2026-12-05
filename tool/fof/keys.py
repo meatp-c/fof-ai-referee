@@ -125,6 +125,7 @@ GAME = {
     "fm_note": ("setup", "note on fire missions"),
     "fm_blocked": ("turn", "fire missions of one group blocked this turn (event)"),
     "battalion_fm": ("setup", "battalion fire missions"),
+    "fm_air": ("setup", "firing agencies that are Air Strikes (7.16.2 G): need a mark, give an Air Strike! VOF"),
     "cff_observers": ("setup", "who may call for fire per agency (7.16.1 table)"),
     "cff_cards": ("setup", "cards to draw for Call for Fire"),
     "cff_table": ("setup", "Call for Fire table per observer type"),
@@ -148,10 +149,40 @@ GAME = {
     "fortify_between_attempts": ("setup", "fortifications allowed between attempts"),
     "ccp": ("mission", "Casualty Collection Point card"),
     "evacuated": ("mission", "casualties evacuated from the CCP"),
+    "evacuate_staging": (
+        "setup",
+        "casualties on a Staging Area card are evacuated in Clean Up (Heartbreak Ridge p.12)",
+    ),
+    "keep_pushing": ("mission", "turn of the event Keep Pushing (once per mission; Heartbreak Ridge)"),
+    "xp_bunkers": ("mission", "Bunkers already scored as cleared (card:marker)"),
     "us_casualties_total": ("mission", "US casualties of the mission (12.x)"),
     "us_captured": ("mission", "US steps captured by the enemy (8.15)"),
     "prisoners": ("mission", "prisoners taken by the US side"),
     "take_prisoners": ("setup", "which side takes prisoners (8.15; NKPA none)"),
+    "no_diagonal": ("setup", "no unit moves diagonally (Heartbreak Ridge CSR 3)"),
+    "package_table_rows": ("setup", "package table of single map rows, e.g. {'5': {'PC A': {...}}} (Heartbreak Ridge)"),
+    "edge_rows": (
+        "setup",
+        "rows where Close Range contacts go to Point Blank and no Spotter is placed (Heartbreak Ridge)",
+    ),
+    "card_elevation": ("setup", "elevation level per card id fixed by the mission map, extension cards included"),
+    "extend_front_rows": (
+        "setup",
+        "the map only grows to the front, by at most this many rows (Heartbreak Ridge CSR 3)",
+    ),
+    "pc_refill": (
+        "setup",
+        "Clean Up: PC marker of the setup back on every card without US units (Heartbreak Ridge CSR 4)",
+    ),
+    "grenade_downhill": ("setup", "hand grenades at Close Range downhill along a PDF (Heartbreak Ridge CSR 3/4)"),
+    "grenade_preference": (
+        "setup",
+        "enemy on a jointly occupied card always attempts a Grenade Attack (Heartbreak Ridge CSR 4)",
+    ),
+    "enemy_grazing_through_own": (
+        "setup",
+        "enemy Grazing Fire units open fire through their own units (Heartbreak Ridge CSR 4)",
+    ),
     "capture_open": ("phase", "units that may be captured in this phase"),
     # enemy
     "packages": ("mission", "enemy packages by number (units, place_vof, in_play)"),
@@ -338,9 +369,12 @@ UNIT = {
     "in_motion": ("action", "vehicle moved in its current action; cleared by vehicles.end_action and clean_up"),
     "crew_hit_open": ("phase", "crew of a Knocked Out vehicle owes its HIT; cleared by combat.cmd_hit"),
     "mine_hit": ("turn", "unit was hit by a mine this turn: may not move (7.9.1)"),
+    "booby_trap": ("turn", "Booby Trap VOF marker on the unit, attacks once in 3.7.4 (8.7.2)"),
+    "target_key": ("setup", "name of the Spotter's own Target marker in enemy_target (event Spotter)"),
     "stationary": ("mission", "not part of the patrol: no movement (Normandy M3 MSR 1)"),
     "attempt_only": ("attempt", "unit stays only until the end of the attempt (event unit)"),
     "engineer": ("setup", "engineer squad (CSR 10)"),
+    "katusa": ("setup", "KATUSA unit or a team that came from one (Naktong M6 MSR 2)"),
     "vehicle": ("setup", "vehicle type (chart key); makes the unit a vehicle"),
     "on_board": ("mission", "vehicle the unit is embarked on (10.8.1)"),
     "arty_jeep": ("setup", "the Arty Jeep (Normandy CSR 1)"),
@@ -408,6 +442,7 @@ COVER = {
     "capacity": ("mission", "steps the marker holds"),
     "direction": ("mission", "fire direction of a Bunker/Pillbox"),
     "wreck": ("mission", "cover from a vehicle wreck (10.7)"),
+    "enemy_held": ("mission", "a Bunker/Pillbox an enemy package unit was placed in (12.1 cleared card area)"),
 }
 
 # ---------------------------------------------------------------- RADIO (unit["radio"][i])
@@ -492,6 +527,11 @@ SUBKEYS = {
     # enemy packages (contact.py)
     "in_play": "packages: package is on the board",
     "place": "package unit: placement rule",
+    "infiltration": "package unit: placed by an Infiltration Attempt (CSR)",
+    "cover_value": "package unit: value of its cover marker",
+    "_same_card_ok": "package unit: may be placed on a card with other enemy units (event Sniper)",
+    "secondary": "objectives: secondary objective card",
+    "reason": "guards: why the step left (guard, Working Party)",
     "_ref": "package unit: reference unit for with_random placement",
     # dynamic unit names written as keys
     "GI": "commands: General Initiative pseudo HQ",

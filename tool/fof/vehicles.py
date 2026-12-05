@@ -1067,7 +1067,7 @@ def do_move(s, n, card_id, area, prot):
 def check_move_vehicle(s, n, card_id):
     e = s["units"][n]
     state.card(s, card_id)
-    if not geometry.adjacent(s, e["card"], card_id):
+    if not geometry.step_ok(s, e["card"], card_id):
         raise rules.Violation(f"{card_id} is not adjacent to {e['card']} [10.5.2 C]")
     if not chart(e)[3]:
         raise rules.Violation(f"{n} is not mobile [10.8.4]")
@@ -1475,7 +1475,7 @@ def tank_better_cards(s, n):
             if path and traffic(s, k) == "SLOW":
                 continue  # a SLOW card ends the move [10.5.2 C, 5.2.4]
             for k2, c2 in s["cards"].items():
-                if k2 in seen or not geometry.adjacent(s, k, k2) or c2.get("staging") or geometry.face_down(c2):
+                if k2 in seen or not geometry.step_ok(s, k, k2) or c2.get("staging") or geometry.face_down(c2):
                     continue
                 if c2.get("outside"):
                     continue  # outside the mission boundaries, as for US vehicles

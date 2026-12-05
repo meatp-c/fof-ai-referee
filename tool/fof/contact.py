@@ -134,6 +134,8 @@ def pc_overview(s):
 def _pc_table(s, c):
     """(package table, counter-attack list in use) for the PC marker on card c [8.3, Normandy M1 MSR 1]."""
     tab = s.get("package_table", {}).get("PC " + c["pc"], {})
+    # L710 [Heartbreak Ridge M1 p.17 'PC A - Row 5']: a row of the map with its own column
+    tab = s.get("package_table_rows", {}).get(str(c["row"]), {}).get("PC " + c["pc"], tab)
     counter = bool(
         s.get("counterattack")
         and c["pc"] == "A"
@@ -167,19 +169,44 @@ def pc_options(s, card_id):
         def directed(units):
             return [u for u in units if u.get("place") in ("max", "close", "max_los", "r") and not u.get("optional_r")]
 
-        choices = [directed(opt) for opt in (pk.get("choice") or {}).values()]
-        own = directed(package_units(pk)) or [u for opt in choices for u in opt]
+        # L719: the listing follows the contact itself: edge-row rule first, then the trigger card as a place
+        edge = c["row"] in s.get("edge_rows", [])
+        blocked = trigger_card_blocked(s, card_id)
+        all_units = edge_row_units(package_units(pk), edge)
+        options_ = [edge_row_units(opt, edge) for opt in (pk.get("choice") or {}).values()]
+        if blocked:
+            options_ = [opt for opt in options_ if not any(_point_blank(u) for u in opt)]
+        if blocked and (any(_point_blank(u) for u in all_units) or (pk.get("choice") and not options_)):
+            print(f"{head}: NOT placeable, {blocked}")
+            continue
+        choices = [directed(opt) for opt in options_]
+        own = directed(all_units) or [u for opt in choices for u in opt]
         if not own or not dirs:
             print(f"{head}: placeable, no direction needed")
             placeable.append(f"R# {band} = package {p}")
             continue
         kinds = {}
+
+        def kind(u):
+            return (u.get("unit") or "/".join(u.get("unit_choice") or []) or u.get("type_name") or "unit", u["place"])
+
         for u in own:
-            name = u.get("unit") or "/".join(u.get("unit_choice") or []) or u.get("type_name") or "unit"
-            kinds.setdefault((name, u["place"]), u)
-        rows, valid = [], set()
+            kinds.setdefault(kind(u), u)
+        rows, valid, at_trigger = [], set(), 0
         for (uname, place_), u in kinds.items():
-            for variant in ("close", "max") if place_ == "r" else (place_,):
+            modes = [m for b, m in (pk.get("r_place") or {}).items() if b != "column"] or ["close", "max"]
+            variants = list(modes) if place_ == "r" else [place_]
+            if edge:
+                variants = ["pb" if v == "close" else v for v in variants]
+            for variant in dict.fromkeys(variants):
+                if variant == "pb":
+                    # a placement by R# may land on the trigger card itself: no direction, unless enemies stand there
+                    if blocked:
+                        rows.append(f"    {uname}, Point Blank: none ({blocked})")
+                    else:
+                        at_trigger += sum(1 for x in own if kind(x) == (uname, place_))
+                        rows.append(f"    {uname}, Point Blank: card {card_id}")
+                    continue
                 uu = dict(u, place=variant)
                 hi = 3 if _is_spotter(uu) else range_of(uu)
                 label = f"{uname}, {PLACE_WORD.get(variant, 'Max LOS')}: " if len(kinds) > 1 or place_ == "r" else ""
@@ -197,6 +224,8 @@ def pc_options(s, card_id):
                         rows.append(f"    {label}{d}: none ({'; '.join(reasons) or 'no card in range'})")
         # each unit draws its own direction, a Human Wave may share one; a package with a choice needs the smaller set
         needed = 1 if pk.get("human_wave") else (max(1, min(len(x) for x in choices)) if choices else len(own))
+        if at_trigger:
+            needed = 0 if pk.get("human_wave") else max(0, needed - at_trigger)
         if len(valid) >= needed:
             print(f"{head}: placeable")
             placeable.append(f"R# {band} = package {p}")
@@ -730,7 +759,8 @@ def check_placement(s, u, k, card_id, pk):
         )
         if any(state.units_on(s, b, "US") for b in between) and not (overhead or grazing):
             return f"{k}: friendly units between {k} and {card_id} (8.4.3, no Grazing/Overhead Fire)"
-        if any(state.units_on(s, b, "Enemy") for b in between) and not overhead:
+        through_own = s.get("enemy_grazing_through_own") and grazing  # L708 [Heartbreak Ridge CSR 4 p.13]
+        if any(state.units_on(s, b, "Enemy") for b in between) and not overhead and not through_own:
             return f"{k}: own enemy units between {k} and {card_id} (8.4.3 example 1: only with Overhead Fire)"
     if enemy_pdf_or_vof(s, k):
         return f"{k}: {enemy_pdf_or_vof(s, k)} (8.4.3)"
@@ -901,6 +931,7 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
         "fj_breakdown",
         "breakdown",
         "rifle_grenades",
+        "target_key",  # its own Target marker (event Spotter, L712)
         "at_weapon",  # AT weapon (Vehicle and AT Weapons Chart) and Panzerfaust shots (Normandy M6 p.40)
         "panzerfaust",
         "vehicle",  # enemy tank (Naktong M1 package 10)
@@ -918,14 +949,15 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
         e["missions"] = (var or {}).get("missions", 2) - 1  # [E19] the automatic first mission counts
         e["card_sequence"] = (var or {}).get("card_sequence", 3)
         e["fm_value"] = (var or {}).get("value", -3)
-        old_target = s.setdefault("enemy_target", {}).get(t)
-        s["enemy_target"][t] = card_id
+        tk = u.get("target_key") or t
+        old_target = s.setdefault("enemy_target", {}).get(tk)
+        s["enemy_target"][tk] = card_id
         # [RULE 8.10 p.68 'and Target marker if applicable as per 7.16.5']: announce the marker on the board too;
         # one marker per firing unit: a second package of the same type moves it (L673)
         if old_target and old_target != card_id:
-            prot.append(f"Move the enemy Target marker ({t}) from {old_target} to {card_id} [8.10 p.68, 7.16.5]")
+            prot.append(f"Move the enemy Target marker ({tk}) from {old_target} to {card_id} [8.10 p.68, 7.16.5]")
         else:
-            prot.append(f"Place the enemy Target marker ({t}) on {card_id} [8.10 p.68, 7.16.5]")
+            prot.append(f"Place the enemy Target marker ({tk}) on {card_id} [8.10 p.68, 7.16.5]")
     if u.get("infiltration"):
         # base 2 cards adjusted for Experience (4.2: Veteran +1, Green -1); source per campaign
         # (Normandy CSR 6 p.14, Naktong CSR 3 p.13: 'drawing two cards (adjusted for Experience)')
@@ -966,6 +998,8 @@ def package_structure(s, e, fname, cid, place, card_id, prot):
             f"{fname} in Deep Bunker {cid}: no VOF, no spotting, no Pyro, no grenades; leaves it on Fall Back or Grenade Attack in 3.4.2 (then --area=open) [{rules.DEEP_BUNKER_REF}]"
         )
     if cid and next(x for x in state.card(s, place)["cover"] if x["id"] == cid)["type"] in rules.STRUCTURES:
+        # L713 [RULE 12.1 p.81 'A "Cleared" card area is one that was occupied by enemy units at some point']
+        next(x for x in state.card(s, place)["cover"] if x["id"] == cid)["enemy_held"] = True
         e["bunker_direction"] = card_id
         prot.append(
             f"Arrow toward {card_id}; fires only in this direction, never Point Blank; redraw Shift results [5.3.2]"
@@ -1025,6 +1059,40 @@ def package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
     return True
 
 
+def place_event_unit(s, u, place, toward, source, o, prot, *, cover_id=None, var=None, ref="mission event", aim=True):
+    """L712: one enemy unit placed by a Higher HQ event (no PC marker, no package draw): the unit record, cover
+    marker and open-fire path of a package unit [8.3, 8.4.3]. u: a package-style unit record; place: its card;
+    toward: the US card it relates to; cover_id: an existing cover marker it goes under; aim=False: it opens fire by
+    6.1.1 instead of on `toward`. Unspotted unless the record says 'spotted'. Returns the unit name, or None if its
+    weapon jammed."""
+    u = copy.deepcopy(u)
+    u.setdefault("place", "max")
+    pk = {"name": source, "place_vof": True, "spotted": bool(u.get("spotted")), "infiltration_rule": ref}
+    package_counter_types(s, source, o, [u], prot)
+    c = state.card(s, toward)
+    cid = cover_id or package_cover(s, u, 0, place, toward, pk, o, options.list_option(o, "--building"), {}, prot)
+    e = package_unit(s, u, c, place, toward, f"event {source}", pk, cid, var, o, prot)
+    e["pc_origin"] = None  # no PC marker stood for it
+    fname = commands.new_name(s, u["type_name"], reuse_removed=True)
+    s["units"][fname] = e
+    package_structure(s, e, fname, cid, place, toward, prot)
+    prot.append(
+        f"Enemy {fname} ({u['type_name']}, VOF {e['vof_rating']}, {e['steps']} step(s)"
+        + (f", {e['ammo']['points']} {e['ammo']['type']}" if e.get("ammo") else "")
+        + f") on {place}"
+        + (f" under {e['area']}" if e["area"] != "open" else " without cover")
+        + (", Spotted" if e["spotted"] else ", place Unspotted marker")
+    )
+    if not aim or (e.get("vof_rating") and place != toward and not geometry.los(s, place, toward)[0]):
+        fire.open_fire(s, prot, only=[fname])  # [RULE 6.1.1 p.39]
+        return fname
+    return (
+        fname
+        if package_open_fire(s, e, fname, place, toward, pk, o, c, state.units_on(s, toward, "US"), prot)
+        else None
+    )
+
+
 def contact_place_units(s, c, units, card_id, o, package, pk, places, prot, trigger, var):
     """Part of pc_contact_campaign (extracted)."""
     new_units, cid_before, names = [], {}, []
@@ -1079,6 +1147,26 @@ def contact_place_markers(s, c, card_id, o, pk, prot, var):
                 + f" on {card_id} (enemy, Mortar Illumination) [9.2]"
             )
             continue
+        if mk["type"] == "BoobyTrap":
+            # L709 [RULE 8.7.2 p.67] 'place its -4 VOF marker on the triggering unit. If multiple units occupy the
+            # card, determine randomly which one to attack. Remove the Booby Trap marker in the Clean Up Phase.'
+            targets = [n for n in state.units_on(s, card_id, "US") if not s["units"][n].get("vehicle")]
+            if not targets:
+                raise rules.Violation(
+                    f"Booby Trap on {card_id}: no unit it could attack (vehicles only): redraw the package [8.7.2, 8.4.3]"
+                )
+            who = o.get("--unit") or (targets[0] if len(targets) == 1 else None)
+            if who not in targets:
+                raise rules.Violation(
+                    f"Booby Trap on {card_id}: draw the attacked unit by R# (column {len(targets)}) from "
+                    f"{', '.join(targets)} and repeat with --unit=<unit> [RULE 8.7.2 p.67]"
+                )
+            s["units"][who]["booby_trap"] = mk["value"]
+            prot.append(
+                f"Booby Trap: VOF marker {mk['value']} on {who}; attacks once in this Combat Effects Segment, removed "
+                "in the Clean Up Phase [8.7.2 p.67]"
+            )
+            continue
         value = mk["value"] if mk["value"] is not None else (var or {}).get("value", -3)
         c.setdefault("external", []).append(
             {"type": mk["type"], "value": value, "source": pk["name"], "side": "Enemy", "active": mk["type"] != "Mines"}
@@ -1096,6 +1184,28 @@ def contact_place_markers(s, c, card_id, o, pk, prot, var):
 
 def _is_spotter(u):
     return bool(u.get("spotter") or u.get("type") == "Spotter")
+
+
+def _point_blank(u):
+    """A package unit that is placed on the trigger card itself."""
+    return u.get("place") in ("pb", "trigger") and not u.get("optional_r") and not u.get("_same_card_ok")
+
+
+def trigger_card_blocked(s, card_id):
+    """L718 [RULE 8.4.3 p.64 'Other Enemy Units': 'You cannot place an enemy package on a card that already contains
+    enemy units'; Charts & Tables 2, Drawing and Placing Enemy Packages 5]: the reason why no package unit may be
+    placed at Point Blank on the trigger card, else None. Markers of a package (Mines, Incoming) are no units."""
+    if state.units_on(s, card_id, "Enemy"):
+        return f"{card_id}: enemies already there (8.4.3 'Other Enemy Units')"
+    return None
+
+
+def edge_row_units(units, edge):
+    """L710, L719 [Heartbreak Ridge M1 p.17 'Place all Close Range contacts triggered on Row 5 at Point Blank Range';
+    'No Spotter is placed if triggered on Row 5']: the units of a package as they are placed from an edge row (copies)."""
+    if not edge:
+        return list(units)
+    return [dict(u, place="pb") if u.get("place") == "close" else u for u in units if not u.get("spotter")]
 
 
 def _joined_place(units, idx, u, card_id, places, o):
@@ -1191,7 +1301,12 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
             # chain so far in LOS and the last card lets LOS pass through it) [8.4.5, U19]
             # L639: at Limited Visibility a new, unlit card beyond 1 card is never in LOS [5.4, 8.4.5]
             between = _units_between_extension(s, u, card_id, dr, dc, d, pk)
-            if between:
+            limit = s.get("extend_front_rows")
+            if limit is not None and (dc != 0 or row > state.top_row(s) + limit or row < 1):
+                # L703 [Heartbreak Ridge CSR 3 p.13] 'The maps do not expand to the left or right ... The map may
+                # expand up to one row beyond the top row'
+                reasons.append(f"row {row} column {col}: no map extension there (front only, {limit} row) [CSR 3]")
+            elif between:
                 reasons.append(f"row {row} column {col}: no map extension, {between}")
             elif (
                 (not blind if to_range else los_ok)
@@ -1266,9 +1381,20 @@ def contact_choose_places(s, own, units, card_id, o, pk, places, place_list, pro
     for idx, u in enumerate(units):
         joined = _joined_place(units, idx, u, card_id, places, o)
         if joined is not None:
+            blocked = trigger_card_blocked(s, card_id) if _point_blank(u) else None
+            if blocked:
+                raise rules.Violation(
+                    f"{u.get('unit') or u.get('type_name') or 'unit'}: no Point Blank placement, {blocked}; redraw the "
+                    "placement R# if the package has one, otherwise the package; if none can be placed the PC marker "
+                    "is discarded [RULE 8.4.3 p.64]"
+                )
             places.append(joined)
             continue
         j = next(i for i, x in enumerate(own) if x is u)  # by identity, two equal units differ
+        only = list(dict.fromkeys(v for b, v in rt.items() if b != "column"))
+        if j >= len(direction_list) and len(only) == 1:
+            # L710 [Heartbreak Ridge 'Placement direction is always straight ahead']: one direction, no draw
+            direction_list.append(only[0])
         if j >= len(direction_list):
             raise rules.Violation(
                 f"Direction per unit on its own card by R# column {rt.get('column', 8)} ({', '.join(f'{b} {v}' for b, v in rt.items() if b != 'column')}): --direction=Front|Left|Right[,..] [8.4.2 p.63]"
@@ -1366,10 +1492,17 @@ def resolve_package_units(s, package, pk, o, prot):
         units = copy.deepcopy(pk.get("units", []))
     units, pk = _package_extra(package, pk, units, o, prot)
     # only if available (leader)
+    kept = {}  # counters of the same type the package itself already takes (Human Wave: 1 to 3 squads)
     for u in list(units):
-        if u.get("only_if_available") and in_play_count(s, u["unit"]) >= state.countermix_count(s, u["unit"]):
+        if "unit" not in u:
+            continue
+        if u.get("only_if_available") and in_play_count(s, u["unit"]) + kept.get(
+            u["unit"], 0
+        ) >= state.countermix_count(s, u["unit"]):
             units.remove(u)
             prot.append(f"{u['unit']} not available, omitted (p.19 'only if available')")
+        else:
+            kept[u["unit"]] = kept.get(u["unit"], 0) + 1
     if any(u.get("place") == "r" for u in units):
         _package_r_placement(package, pk, units, o, prot)
     return units, pk
@@ -1518,6 +1651,15 @@ def pc_contact_campaign(s, card_id, package, pk, o):
     pk = package_for_pc(pk, c.get("pc"))
     units, pk = resolve_package_units(s, package, pk, o, prot)  # one function per step
     var, units = package_variant(s, package, pk, o, units, prot)
+    if c["row"] in s.get("edge_rows", []):
+        # L710 [Heartbreak Ridge M1 p.17] 'Place all Close Range contacts triggered on Row 5 at Point Blank Range';
+        # 'No Spotter is placed if triggered on Row 5 - only a single fire mission occurs'
+        for u in units:
+            if u.get("place") == "close":
+                u["place"] = "pb"
+        if any(u.get("spotter") for u in units):
+            units = [u for u in units if not u.get("spotter")]
+            prot.append(f"Row {c['row']}: no Spotter, a single fire mission only [mission package table]")
     package_counter_types(s, package, o, units, prot)
     places = package_places(s, units, card_id, o, pk, prot)
     # ---- markers (Mines, Incoming) onto the trigger card

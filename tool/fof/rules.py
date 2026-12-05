@@ -162,6 +162,12 @@ LAT_TYPES = {"C": "Casualty", "P": "Paralyzed Team", "L": "Litter Team", "F": "F
 LAT_EXPERIENCE = {"Assault Team": "Line", "Fire Team": "Green", "Litter Team": "Green", "Paralyzed Team": "Green"}
 
 
+def lat_experience(type_, e=None):
+    """[RULE 4.2.5 p.26] fixed LAT levels; L700 (E186): KATUSA teams stay Green ('add Green KATUSA units', Naktong M6
+    p.36), also an Assault Team."""
+    return "Green" if e is not None and e.get("katusa") else LAT_EXPERIENCE[type_]
+
+
 SAVE_LIMIT = {"Green": (3, 2), "Line": (6, 4), "Veteran": (9, 6)}  # 4.1.3 p.20
 
 
@@ -203,6 +209,13 @@ CMD_VOF_MODIFIERS = {
 
 # [RULE 5.2.3 p.36] lower C&C value and burst for Incoming and indirect mortar fire
 TERRAIN_LIKE_INCOMING = ("Incoming", "AirStrike", "Indirect")
+
+
+KATUSA_REF = "Naktong M6 MSR 2 p.39"
+KATUSA_MIX = (
+    "KATUSA steps 'cannot be used to supplement or reconstitute regular squads. Only KATUSA teams may be used to "
+    "reconstitute a KATUSA squad'"
+)
 
 
 FIXED_COVER = (

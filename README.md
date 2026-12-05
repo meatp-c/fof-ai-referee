@@ -102,6 +102,12 @@ Action ids follow the Action Menus (4.2.2a Move, 4.2.2b Move a Platoon, 4.2.2c I
   mission against the NKPA offensive (MLR, Staging Area on the field, PC markers placed by row per the Attack Timing
   Table, Final Protective Fire and Final Protective Lines, Foxholes, pyrotechnic signals), both played at the table
   to the end.
+- Korea (Naktong River, Missions 4 and 5): a daytime defensive mission with enemy tanks and trucks, and an attack over
+  five rows with a tank platoon against enemy tanks, both played at the table to the end, with the Between Mission
+  Sequence in the tool.
+- Korea (Heartbreak Ridge, Mission 1): the steep ridge (no diagonal movement, hand grenades downhill, a map that only
+  grows to the front), Grenade Preference, PC markers that return in Clean Up, Booby Traps, package tables by row and
+  the events of the campaign, played at the table to the end.
 - One code base: the same `fof.py` is the file used in play, so every fix found at the table lands here.
   `CHANGELOG.md` lists the changes.
 - Vehicles and AT combat (chapter 10) cover the WWII rows of the Vehicle and AT Weapons chart as used in Normandy

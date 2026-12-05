@@ -87,7 +87,8 @@ def xp_mission_end(s, prot):
             continue
         if k in special and k:
             if is_secured(s, k):
-                book_xp(s, tab.get(special[k][0], 0), f"{special[k][1]} ({k})", prot)
+                if tab.get(special[k][0], 0):  # a table without objective points gives none (Heartbreak Ridge p.12)
+                    book_xp(s, tab[special[k][0]], f"{special[k][1]} ({k})", prot)
                 assigned.append(k)
             continue
         if is_cleared(s, k):
@@ -99,6 +100,25 @@ def xp_mission_end(s, prot):
                 prot,
             )
             assigned.append(k)
+    xp_bunkers(s, prot)
+
+
+def xp_bunkers(s, prot):
+    """L713 [Heartbreak Ridge p.12 'Clear an enemy Bunker (no enemy units remain inside): 3 per Bunker'; RULE 12.1
+    p.81 'A "Cleared" card area is one that was occupied by enemy units at some point during the mission, and now has
+    no enemy units present', status at the end of the mission or attempt, no double points]."""
+    points = xp_table(s, "bunker_cleared")
+    if not points:
+        return
+    done = s.setdefault("xp_bunkers", [])
+    for k in sorted(s["cards"]):
+        for cv in s["cards"][k].get("cover", []):
+            key = f"{k}:{cv['id']}"
+            if cv.get("type") != "Bunker" or not cv.get("enemy_held") or key in done:
+                continue
+            if not any(s["units"][m].get("area") == cv["id"] for m in state.units_on(s, k, "Enemy")):
+                book_xp(s, points, f"Bunker {cv['id']} on {k} cleared", prot)
+                done.append(key)
 
 
 def guards_returning(s, prot):
@@ -108,7 +128,10 @@ def guards_returning(s, prot):
     if guards:
         prot.append(
             "Guard steps returning between missions (8.15 p.69, original Experience Level, not LATs): "
-            + ", ".join(f"{g['unit']} 1 step {g['experience']} (guard since turn {g['turn']})" for g in guards)
+            + ", ".join(
+                f"{g['unit']} 1 step {g['experience']} ({g.get('reason', 'guard')} since turn {g['turn']})"
+                for g in guards
+            )
         )
     lost = s.get("us_casualties_total", 0) + s.get("us_captured", 0)
     prot.append(
@@ -138,6 +161,9 @@ def campaign_mission_end(s, prot):
     s["mission_end"] = True
     k = s["campaign"]
     prot.append("Mission objective: " + txt + (" ACHIEVED" if ok else " NOT achieved"))
+    if ok and xp_table(s, "mission_success"):
+        # L713 [Heartbreak Ridge p.12 'Successfully complete the mission: 5']
+        book_xp(s, xp_table(s, "mission_success"), "Mission successfully completed", prot)
     if ok:
         prot.append(
             f"Mission successful. Between missions (12.2 p.81): spend {sum(x['points'] for x in s.get('xp', []))} Experience points, "
@@ -509,6 +535,10 @@ def cmd_xp_promote(s, args):
         raise rules.Violation(f"--steps={steps}: at least one step is promoted")
     if e.get("attachment"):
         raise rules.Violation(f"{n} is an attachment: no promotion with Experience Points [RULE 12.3 p.81]")
+    if e.get("katusa") and frm == "Line":
+        raise rules.Violation(
+            f"{n}: 'KATUSA units cannot be promoted to Veteran Experience Level' [{rules.KATUSA_REF}]"
+        )
     if n in s.get("new_hq", []):
         raise rules.Violation(
             f"{n} was reconstituted in this sequence: 'newly reconstituted HQs and Staff cannot be promoted and are "
@@ -908,6 +938,7 @@ REATTEMPT_DROPPED_FIELDS = (
     "grenade_critical",
     "cf_critical",
     "mine_hit",
+    "booby_trap",
     "pdf_only",
     "indirect",
     "ammo_empty",
@@ -1065,6 +1096,14 @@ def cmd_reconstitute(s, args):
         raise rules.Violation(f"{n} is not part of the company according to the setup")
     if orig.get("attachment"):
         raise rules.Violation(f"{n} is an attachment, no reconstitution (3.9 step 3)")
+    kat = [t for t in lats if s["units"][t].get("katusa")]
+    if orig["type"] == "Squad" and len(kat) not in (0, len(lats)) or bool(kat) != bool(orig.get("katusa")):
+        if orig["type"] == "Squad":  # L695
+            raise rules.Violation(f"{n} from {', '.join(lats)}: {rules.KATUSA_MIX} [{rules.KATUSA_REF}]")
+        if kat and orig["type"] == "HQ" and orig.get("level") == "PLT":
+            raise rules.Violation(
+                f"{n}: 'KATUSA steps cannot be used to reconstitute a Platoon HQ' ({', '.join(kat)}) [{rules.KATUSA_REF}]"
+            )
     prot = []
     maxst = orig.get("steps", 1)
     old_level = s["units"][n].get("experience", "Line") if n in s["units"] else None

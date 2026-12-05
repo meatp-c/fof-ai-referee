@@ -294,12 +294,44 @@ def _check_ranged_grenade(s, recipient, target_name, target_card, rg):
         )
 
 
+def downhill_hand_grenade(s, e, target_card, o=None):
+    """L704 [Heartbreak Ridge CSR 3 p.13] 'Hand Grenade Attacks may be attempted at Close Range (adjacent card) Downhill
+    along an existing PDF.' K85 (rules forum): no response throw, no Jam. A unit with its own ranged G! weapon or a
+    Rifle Grenade throws hand grenades only with --weapon=hand."""
+    if not s.get("grenade_downhill") or target_card == e["card"] or target_card not in s["cards"]:
+        return False
+    own, dest = state.card(s, e["card"]), state.card(s, target_card)
+    if geometry.distance(s, e["card"], target_card) != 1 or own.get("elevation", 1) <= dest.get("elevation", 1):
+        return False
+    pdf_targets = {
+        fire.effective_fire_target(s, m)
+        for m in state.units_on(s, e["card"], e["side"])
+        if fire.is_firing(s["units"][m])
+    }
+    if target_card not in pdf_targets:
+        return False
+    weapon = ((o or {}).get("--weapon") or "").lower()
+    own_ranged = not state.fire_team_side(e) and (
+        fire.current_vof_rating(e, False) == "G" or e.get("grenade_ranged") or "Rifle Grenade" in e.get("assets", [])
+    )
+    return weapon == "hand" or (not own_ranged and weapon in ("", "hand"))
+
+
+def is_ranged(s, e, o):
+    """A Grenade Attack onto another card with a weapon (Jam possible, 7.12); downhill hand grenades are not (K85)."""
+    target_card = o.get("--target", e["card"])
+    return target_card != e["card"] and not downhill_hand_grenade(s, e, target_card, o)
+
+
 def check_grenade(s, recipient, target_name, o):
     """7.10.1: legality of a Grenade Attack (before the card draw and when booking); returns the target card.
     Campaign: Rifle Grenade (7.6), Mortar Team (7.3), ammo."""
     target_card = o.get("--target", recipient["card"])
     state.card(s, target_card)
-    if target_card != recipient["card"]:
+    if downhill_hand_grenade(s, recipient, target_card, o):
+        if recipient["type"] in ("Litter Team", "Paralyzed Team"):
+            raise rules.Violation(f"{target_name} cannot make a Grenade Attack [RULE 4.2.5 p.26]")
+    elif target_card != recipient["card"]:
         # the G! rating of the side the counter shows (a G!/A team on its S Fire Team side is not G!)
         g_ranged = not state.fire_team_side(recipient) and (
             fire.current_vof_rating(recipient, False) == "G" or recipient.get("grenade_ranged")
@@ -321,7 +353,13 @@ def order_grenade_attack(s, ctx):
         # like Concentrate Fire, the named target must be a Spotted enemy on the target card;
         # checked before ammo or a Rifle Grenade is spent
         commands.target_unit_check(s, target_card, target_unit_name, "a Grenade Attack", "7.10.1 p.54")
-    if target_card != ctx.recipient["card"] and state.is_campaign(s):
+    hand = downhill_hand_grenade(s, ctx.recipient, target_card, ctx.o)
+    if hand:
+        ctx.prot.append(
+            f"{ctx.target_name}: hand grenades downhill at Close Range along the PDF to {target_card}; no ammo, no Jam, "
+            "no response throw [CSR 3, rules forum]"
+        )
+    elif target_card != ctx.recipient["card"] and state.is_campaign(s):
         has_rifle = "Rifle Grenade" in ctx.recipient.get("assets", []) and ctx.recipient.get("vof_rating") != "G"
         own_ranged = (
             bool(ctx.recipient.get("grenade_ranged")) and (combat.ammo(ctx.recipient) or {}).get("points", 0) > 0

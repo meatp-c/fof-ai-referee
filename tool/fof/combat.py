@@ -52,6 +52,8 @@ def _fire_effects(s, e, c, name):
     if e.get("mine_hit"):
         mw = min([x["value"] for x in c.get("external", []) if x["type"] == "Mines"] or [-4])
         candidate.append(("Mines! VOF (mine check lost)", mw, "Mines"))  # [RULE 7.9.1 p.54, 6.3.6]
+    if e.get("booby_trap"):
+        candidate.append(("Booby Trap VOF", e["booby_trap"], "Mines"))  # L709 [RULE 8.7.2 p.67]
     for sn, sz in s.get("sniper_targets", {}).items():
         if sz == name and sn in s["units"]:
             candidate.append((f"Sniper VOF from {sn}", -3, "Sniper"))  # [RULE 7.15 p.57]
@@ -249,7 +251,7 @@ def new_lat(e, lat, origin):
         "type": lat,
         "side": e["side"],
         "platoon": e.get("platoon"),
-        "experience": rules.LAT_EXPERIENCE[lat],
+        "experience": rules.lat_experience(lat, e),
         "card": e["card"],
         "area": e.get("area", "open"),
         "status": [] if e.get("human_wave") else [rules.PINNED],  # [8.14] Human Waves are never Pinned
@@ -262,6 +264,7 @@ def new_lat(e, lat, origin):
         "type_name": lat,
         **({"deep_bunker": e["deep_bunker"]} if e.get("deep_bunker") else {}),
         **({"human_wave": True} if e.get("human_wave") else {}),  # [8.14] the hit rule stays with the teams
+        **({"katusa": True} if e.get("katusa") else {}),  # L695: a KATUSA team stays one [Naktong M6 MSR 2]
     }  # LATs in a Deep Bunker also have no VOF
 
 
@@ -393,7 +396,7 @@ def reduce_unit(s, name, code, prot):
                 c["casualties"] = c.get("casualties", 0) + e["carries_casualties"]
                 prot.append(f"{name}: drop carried casualties ({e['carries_casualties']}) on {e['card']} [5.1.6E p.33]")
                 e["carries_casualties"] = 0
-            e["type"], e["experience"] = lat, rules.LAT_EXPERIENCE[lat]
+            e["type"], e["experience"] = lat, rules.lat_experience(lat, e)
             # [Normandy Unit Breakdown p.47, K12, E72 counter photo]: generic LAT counter values, Assault Team A • P, Fire Team S • C
             e["vof_rating"], e["range"] = LAT_VALUES[lat]
             if e["vof_rating"] is None:

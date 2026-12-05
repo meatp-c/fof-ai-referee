@@ -140,6 +140,10 @@ def radio_overview(s):
     for n, e in s["units"].items():
         if e["type"] == "FO":
             fd = [x for x in comms.radios_of(e) if "FD" in x["net"]]
+            air = [x for x in comms.radios_of(e) if x["net"] == "AIR CTL"]
+            if air and not fd:  # FAC: 'Only the FAC may communicate on this network' [RULE 4.3.3]
+                out.append(f"{n}: {air[0]['type']} radio AIR CTL (air support only) [4.3.3]")
+                continue
             out.append(
                 f"{n}: {'FD radio ' + fd[0]['net'] if fd else ('FD radio implied' + state.open_reading(s, 'U2_fo_fd_radio') if state.option(s, 'U2_fo_fd_radio') else 'no FD radio' + state.open_reading(s, 'U2_fo_fd_radio'))}"
             )
@@ -183,6 +187,8 @@ def unit_text(n, e):
         st.append(f"CF x{e['cf']}")
     if e.get("on_board"):
         st.append(f"on board the {e['on_board']}")
+    if e.get("katusa") and state.is_lat(e):
+        st.append("KATUSA")
     if e.get("radio"):
         st.append(
             "Radio "
@@ -203,6 +209,8 @@ def unit_text(n, e):
         st.append(f"carries {e['carries_ammo']['points']} {e['carries_ammo']['type']}")
     if e.get("mine_hit"):
         st.append("under Mine marker")
+    if e.get("booby_trap"):
+        st.append(f"Booby Trap {e['booby_trap']}")
     if e.get("assets"):
         st.append("Assets " + "/".join(e["assets"]))
     if e.get("lines"):

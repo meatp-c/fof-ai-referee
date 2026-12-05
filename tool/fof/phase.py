@@ -231,10 +231,10 @@ def _enter_3_7_1(s, prot):
                         prot.append(f"Package '{pk['name']}' available again [8.3]")
         for x in c.get("external", []):
             if x["type"] == "Pending":
-                x["type"] = "Incoming"
+                x["type"] = "AirStrike" if x.pop("air", None) else "Incoming"  # L696 [RULE 7.16.2 G p.58]
                 changed = True
                 prot.append(
-                    f"{card_id}: flip Pending Fire Mission to its active side (Incoming {x['value']}); units there lose LOS out of the card [3.7.1, 5.4]"
+                    f"{card_id}: flip Pending Fire Mission to its active side ({rules.VOF_NAME[x['type']].rstrip('!')} {x['value']}); units there lose LOS out of the card [3.7.1, 5.4]"
                 )
     changed |= defense.fpf_renew(s, prot)
     if changed:
@@ -299,6 +299,7 @@ def _open_combat_effects(s, prot):
             or e.get("grenade")
             or state.card(s, e["card"]).get("grenade_miss")
             or e.get("mine_hit")
+            or e.get("booby_trap")
         )
     ]
     prot.append(
@@ -684,7 +685,7 @@ def retreat_cards(s, e):
         k
         for k, c in s["cards"].items()
         if c["row"] == cur["row"] + step
-        and geometry.adjacent(s, e["card"], k)
+        and geometry.step_ok(s, e["card"], k)
         and not (e["side"] == "US" and c.get("outside"))
     ]
     if not cands:
@@ -803,6 +804,8 @@ def campaign_clean_up(s, prot):
     for n, e in list(s["units"].items()):
         if e.pop("mine_hit", None):
             prot.append(f"{n}: remove from the Mine marker [3.8 p.17]")
+        if e.pop("booby_trap", None):
+            prot.append(f"{n}: remove the Booby Trap marker [8.7.2 p.67]")
         if e.get("ammo_empty"):
             combat.out_of_ammo(s, n, e, prot)
         if e.get("pdf_only"):
@@ -821,6 +824,18 @@ def campaign_clean_up(s, prot):
                 prot.append(f"{card_id}: Mine marker back to the Draw 3 side [3.8 p.17]")
         if c.pop("pyro", None):
             prot.append(f"{card_id}: remove pyrotechnics [3.8 p.17]")
+    if s.get("pc_refill") and s.get("type") == "offensive":
+        # L707 [Heartbreak Ridge CSR 4 p.13] 'In Offensive missions, during the Clean Up Phase, place a new PC marker
+        # on any cards that have no US units present (as per setup map for that mission).' Enemy units on the card
+        # do not matter (K86).
+        back = []
+        for card_id, c in s["cards"].items():
+            letter = s.get("pc_start", {}).get(card_id)
+            if letter and not c.get("pc") and not c.get("staging") and not state.units_on(s, card_id, "US"):
+                c["pc"] = letter
+                back.append(f"{card_id} (PC {letter})")
+        if back:
+            prot.append(f"New PC markers on the cards without US units: {', '.join(back)} [CSR 4]")
     for k in (
         "sniper_targets",
         "sniper_open",
@@ -946,10 +961,15 @@ def clean_up_cards(s, prot):
                 prot.append(
                     f"{card_id}: remove Heavy Weapons VOF (Indirect Lay from {x.get('source')}) [RULE 7.3.2 p.53]"
                 )
-        if s.get("ccp") == card_id and c.get("casualties"):
+        # L713 [Heartbreak Ridge p.12 'Evacuate casualties to any card in the Staging Area or set a CCP Tactical
+        # Control on the map during play']
+        at_staging = bool(s.get("evacuate_staging") and c.get("staging"))
+        if (s.get("ccp") == card_id or at_staging) and c.get("casualties"):
             s["evacuated"] = s.get("evacuated", 0) + c["casualties"]
             prot.append(
-                f"{card_id}: {c['casualties']} casualties evacuated at the CCP, markers to the Holding Box [RULE 3.8 p.17, 5.1.7 p.34]"
+                f"{card_id}: {c['casualties']} casualties evacuated "
+                + ("in the Staging Area" if at_staging and s.get("ccp") != card_id else "at the CCP")
+                + ", markers to the Holding Box [RULE 3.8 p.17, 5.1.7 p.34]"
             )
             campaign.book_xp(
                 s,

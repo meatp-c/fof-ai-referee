@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-05 (fourteenth release)
+Updates from the first mission of the Korea campaign Heartbreak Ridge (Attack on Hill 983-940), played at the table
+to the end, and from the setup of Naktong River Mission 6. Heartbreak Ridge brings a steep ridge with its own movement
+and grenade rules, an enemy that prefers grenades, new events on both sides and a package table that depends on the
+row. Naktong Mission 6 adds KATUSA steps and the Air Strike. All of it is driven by keys in the mission setup, so
+other missions are not affected.
+- L721: the event Keep Pushing can add its new row without a Secondary Objective (`"secondary_column": null` in the event, Heartbreak Ridge Mission 2).
+- L720: the ammo drop events name the pick up action 4.2.2h in their text.
+- L719: `pc <card>` lists the packages the way the contact places them: on an edge row Close Range units go to Point Blank and Spotters are left out, the trigger card is checked as a place, and a placement by R# that can land at Point Blank counts as placeable. Before, the list and `pc contact` could disagree on such a row.
+- L718: a package unit is not placed at Point Blank on a trigger card that already holds enemy units (8.4.3: "You cannot place an enemy package on a card that already contains enemy units"); `pc contact` asks for a new placement R# or a new package. Markers of a package (Mines, Incoming) still go there.
+- L717: an enemy Spotter that draws "Short" (`enemyaction <spotter> "Call for Fire" --target=<card> --short=yes`): the fire mission lands one card closer to the Spotter and is used up, the Target marker is neither placed nor moved (7.16.4).
+- L716: a Booby Trap marker counts as a VOF marker for the Activity Level (8.1, 8.7.2); the level used to stay at No Contact and the next Potential Contact draw got too many cards.
+- L715: setup key `card_elevation`: `terrain` and `extend` take the elevation of a card from the mission plan.
+- L713: experience table keys `bunker_cleared`, `mission_success` and `lat_rallied`; setup key `evacuate_staging` (casualties on a Staging Area card are evacuated in Clean Up); objective cards without points in the table give none.
+- L712: enemy events of Heartbreak Ridge: Evacuate Casualties also from jointly occupied cards, Reinforcements (a squad on every enemy card next to a friendly card, into a free Trench or by an Infiltration Attempt), Counter Attack with PC A markers on friendly cards next to enemy cards, Charge!, Comm Failure, Ammo Resupply, Sniper, and the heavy mortar and artillery events with a Spotter and its own Target marker. "US-occupied" and "NKPA-occupied" mean occupied by that side only (1.2).
+- L711: friendly events of Heartbreak Ridge: ammo drops onto a Staging Area card (`--place=`), Hot Coffee (LAT steps in the Staging Area reform a squad), Working Party (two steps leave until the end of the mission and return at their level), Keep Pushing (a new row with PC A markers and a Secondary Objective, once per mission), Counter Battery Fire, and Comm Failure with the number of Commands from the event.
+- L710: package tables per row (`package_table_rows`), edge rows (`edge_rows`: Close Range contacts at Point Blank, no Spotter), "Point Blank or Close Range" decided by an R# (8.4.1, `--r=`), no `--direction` when the placement table has a single direction, and a Human Wave that takes as many squads as the counter mix has.
+- L709: Booby Trap (8.7.2) as a package marker: the VOF is placed on one unit of the trigger card (`--unit=` after an R# draw if there are several), resolved in the Combat Effects Segment and removed in Clean Up.
+- L708: setup key `enemy_grazing_through_own`: enemy tripod teams fire Grazing Fire through their own units (Heartbreak Ridge CSR 4).
+- L707: setup key `pc_refill`: in Clean Up every card without a friendly unit gets back the PC marker it started with, also when enemy units are on it (CSR 4).
+- L705: setup key `grenade_preference`: when both sides are on a card, every unpinned enemy unit makes a Grenade Attack as its Activity Check (CSR 4).
+- L704: setup key `grenade_downhill`: hand grenades at Close Range downhill along a PDF of the unit's card, without ammo, Jam or response throw; the enemy turns "Grenade Attack (or Concentrate Fire)" into such a grenade when it fires downhill (CSR 3, CSR 4).
+- L703: setup key `extend_front_rows`: the map does not grow to the left or right and only by the given number of rows to the front (CSR 3).
+- L702: setup key `no_diagonal`: no diagonal movement for either side, for retreats, pyrotechnic moves and vehicles (CSR 3).
+- L701: `correct platoon <unit> <no> --reason=..` assigns a unit to a platoon after setup, for an attachment forgotten at the table.
+- L700: KATUSA teams stay Green, also as Assault Teams.
+- L699: the radio overview shows a FAC with its AIR CTL radio.
+- L698: a "Short" on an Air Strike lands on a random card next to the mark (7.16.4), `--place=` after an R# draw.
+- L697: Naktong Mission 6 event Flank Company Pinned Down: `event ... --side=left|right` adds a column inside the boundary with PC markers by row.
+- L696: Air Strike (7.16.2 G): agencies listed in the setup key `fm_air` need a mark (colored smoke on the nearest friendly card or a WP mission on the target), get no Target marker, and the net AIR CTL counts for communication; the Pending marker becomes the Air Strike marker in 3.7.1.
+- L695: KATUSA steps (Naktong Mission 6, MSR 2): unit key `katusa`; they do not supplement or reconstitute regular squads or a Platoon HQ, and are not promoted from Line to Veteran.
+
 ## 2026-12-01 (thirteenth release)
 Updates from Naktong River Mission 5, TF Bradley Counterattack: an attack over five rows with a tank platoon against
 enemy tanks, played at the table to the end, and the review after the mission. All open options and table decisions

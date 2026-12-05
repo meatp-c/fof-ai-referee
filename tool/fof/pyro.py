@@ -84,6 +84,8 @@ def _pyro_signal(s, type_, target_card, name, o, prot):
         + " [4.4.1 p.30]"
     )
     if not code:
+        if type_.endswith("Smoke"):  # L696: an unassigned colored smoke can mark a target for an Air Strike (7.16.2 G)
+            state.card(s, target_card).setdefault("pyro", []).append(type_)
         return
     if code in ("FPF", "FPL"):
         if name != s.get("co_hq"):
@@ -136,15 +138,15 @@ def signal_targets(s, code, target_card, consequences):
     targets_of = {}
     for n in consequences:
         e = s["units"][n]
-        if code == "M2S" and geometry.adjacent(s, e["card"], target_card):
+        if code == "M2S" and geometry.step_ok(s, e["card"], target_card):
             targets_of[n] = target_card
         elif code in ("M2PO", "M2SO"):
             obj = zi.get("primary" if code == "M2PO" else "secondary")
-            if obj and geometry.adjacent(s, e["card"], obj):
+            if obj and geometry.step_ok(s, e["card"], obj):
                 targets_of[n] = obj
         elif code.startswith("M2RP"):
             rp = zi.get("route", {}).get(code[4:])
-            if rp and geometry.adjacent(s, e["card"], rp):
+            if rp and geometry.step_ok(s, e["card"], rp):
                 targets_of[n] = rp
         elif code.startswith("XPL"):
             r = zi.get("phaselines", {}).get(code[3:])

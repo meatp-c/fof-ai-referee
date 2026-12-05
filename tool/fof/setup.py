@@ -582,6 +582,11 @@ def _record_terrain_type(s, catalog, type_, o):
 def _set_elevation(s, c, card_id, type_, o, plus):
     """Elevation of the card and the dark edges of a Hill card underneath [RULE 2.2.1 p.9, 5.2.2A p.35]."""
     hills = options.int_opt(o, "--hill", "--hill", 0)
+    preset = (s.get("card_elevation") or {}).get(card_id)
+    if preset and o.get("--hill") is None:
+        # L715 [Heartbreak Ridge CSR 5 p.13, map diagrams]: the mission fixes the elevation level of every card (one
+        # Hill +n elevation card underneath)
+        hills = max(0, preset - 1 - plus)
     # [RULE 2.2.1 p.9, 5.2.2A p.35] each Hill card +1; [Naktong CSR 8 p.14] an Embankment card itself is one level up
     c["elevation"] = 1 + hills + plus
     c.pop("face_down", None)  # entering the terrain of a face-down card flips it
@@ -678,7 +683,7 @@ def set_terrain(s, card_id, type_, o):
     used = sum(
         int(m.group(1)) for c2 in s["cards"].values() if (m := re.search(r" on (\d+) Hill", c2.get("terrain") or ""))
     )
-    if available is not None and used > available:
+    if available is not None and used > available and not s.get("card_elevation"):
         s.setdefault("_hints", []).append(
             f"{used} Hill cards on the map, the deck has only {available} [2.2.1 p.9]; check the hills entered"
         )
@@ -744,6 +749,12 @@ def cmd_extend(s, args):
         raise rules.Violation("Extension only adjacent to existing cards")
     columns = [v["column"] for v in s["cards"].values() if not v.get("outside")]
     outside = r > state.top_row(s) or c < min(columns) or c > max(columns)
+    limit = s.get("extend_front_rows")
+    if limit is not None and (c < min(columns) or c > max(columns) or r > state.top_row(s) + limit or r < 1):
+        raise rules.Violation(
+            f"No card at row {r} column {c}: the map does not expand to the left or right and at most {limit} row(s) "
+            "beyond the top row [CSR 3]"
+        )
     s["cards"][card_id] = {"terrain": None, "row": r, "column": c, "cover": [], "external": [], "outside": outside}
     try:
         set_terrain(s, card_id, type_, o)

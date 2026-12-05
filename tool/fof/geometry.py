@@ -33,6 +33,15 @@ def adjacent(s, a, b):
     return a != b and distance(s, a, b) == 1
 
 
+def step_ok(s, a, b):
+    """A unit can move from a to the adjacent card b. L702 [Heartbreak Ridge CSR 3 p.13] 'No units may move diagonally'
+    (setup key no_diagonal)."""
+    if not adjacent(s, a, b):
+        return False
+    ca, cb = state.card(s, a), state.card(s, b)
+    return not s.get("no_diagonal") or ca["row"] == cb["row"] or ca["column"] == cb["column"]
+
+
 def card_at(s, r, c):
     for k, v in s["cards"].items():
         if v["row"] == r and v["column"] == c:

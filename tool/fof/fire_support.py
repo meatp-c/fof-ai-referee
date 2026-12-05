@@ -52,7 +52,8 @@ def _cff_agency(s, o, fm):
 def _cff_connection(s, observer_unit, name, key):
     """Connection of the observer to the firing unit [RULE 7.16.1 p.58]."""
     if observer_unit["type"] == "FO":
-        if any("FD" in g.get("net", "") for g in comms.radios_of(observer_unit, s=s)) or not state.radio_active(s):
+        nets = [g.get("net", "") for g in comms.radios_of(observer_unit, s=s)]
+        if any("FD" in n or n == "AIR CTL" for n in nets) or not state.radio_active(s):
             return  # its own FD radio, or the jeep radio on the same card
         if not state.option(s, "U2_fo_fd_radio"):
             raise rules.Violation(
@@ -107,8 +108,36 @@ def cff_precheck(s, observer_unit, name, o):
         base = tab[agency][key]  # [Normandy M2 p.22] number of cards per firing unit and observer
     else:
         base = observer.get(key, s.get("cff_cards", 2))
+    if agency in s.get("fm_air", []):
+        air_strike_mark(s, target_card)
+        return base, 0, agency  # no Target marker for aircraft
     marked = agency and s.get("target_marker", {}).get(target_marker_key(s, agency)) == target_card
     return base, 1 if marked else 0, agency  # [RULE 7.16.5 p.59] +1 card on the Target marker
+
+
+COLORED_SMOKE = ("Red Smoke", "Green Smoke", "Yellow Smoke", "Purple Smoke")
+
+
+def air_strike_mark(s, target_card):
+    """L696 [RULE 7.16.2 G p.58] 'You must first place a mark before you can attempt an Air Strike ... A mark is either
+    a colored smoke pyrotechnic placed on the closest friendly card to the target or a WP Fire Mission on the intended
+    target. An Air Strike can be called while the WP Fire Mission is still Pending.' Returns the card of the mark."""
+    if any(
+        "WP" in str(x.get("agency", "")) and x.get("side") == "US"
+        for x in state.card(s, target_card).get("external", [])
+    ):
+        return target_card
+    own = {e["card"] for e in s["units"].values() if e["side"] == "US" and not state.card(s, e["card"]).get("staging")}
+    dist = {k: geometry.distance(s, k, target_card) for k in own}
+    closest = sorted(k for k in own if dist[k] == min(dist.values())) if dist else []
+    for k in closest:
+        if any(p in COLORED_SMOKE for p in state.card(s, k).get("pyro", [])):
+            return k
+    raise rules.Violation(
+        f"Air Strike on {target_card}: place a mark first, either colored smoke on the closest friendly card "
+        f"({' or '.join(closest) or 'none on the map'}; Deploy Pyrotechnic 4.2.1c) or a WP Fire Mission on {target_card} "
+        f"(may still be Pending) [RULE 7.16.2 G p.58]"
+    )
 
 
 def cff_observer_key(s, name, observer_unit):
@@ -133,8 +162,19 @@ def target_marker_key(s, agency):
     return agency
 
 
-def short_place(s, observer_unit, target_card, o):
-    """[RULE 7.16.4 p.59] Short: one card closer to the observer along the LOS; observer on the target card: random adjacent card."""
+def short_place(s, observer_unit, target_card, o, agency=None):
+    """[RULE 7.16.4 p.59] Short: one card closer to the observer along the LOS; observer on the target card: random adjacent
+    card. 'When a "Short" is drawn for an Air Strike, randomly choose a card adjacent to the mark' (L698)."""
+    if agency in s.get("fm_air", []):
+        mark = air_strike_mark(s, target_card)
+        pl = o.get("--place")
+        if not pl or not geometry.adjacent(s, mark, pl):
+            nb = [k for k in s["cards"] if geometry.adjacent(s, mark, k)]
+            raise rules.Violation(
+                f"Short on an Air Strike: draw a random card adjacent to the mark on {mark} (R#/{len(nb)} from "
+                f"{', '.join(nb)}) and --place=<card> [RULE 7.16.4 p.59]"
+            )
+        return pl
     if observer_unit["card"] == target_card:
         pl = o.get("--place")
         if not pl or not geometry.adjacent(s, target_card, pl):
@@ -147,13 +187,25 @@ def short_place(s, observer_unit, target_card, o):
     return between[-1] if between else observer_unit["card"]
 
 
-def cff_friendly_fire(s, observer_unit, target_card):
+def cff_friendly_fire(s, observer_unit, target_card, agency=None):
     """Draw prompt of a Call for Fire: own units on the target card, and the card a Short would hit [7.16.4 p.59]."""
     notes = []
     own = state.units_on(s, target_card, "US")
     if own:
         notes.append(f"WATCH friendly fire: own units on {target_card} ({', '.join(own)}) are hit as well [7.16.3]")
-    if observer_unit["card"] == target_card:
+    if agency in s.get("fm_air", []):
+        try:
+            mark = air_strike_mark(s, target_card)
+        except rules.Violation:
+            mark = None
+        if mark:
+            near = [k for k in s["cards"] if geometry.adjacent(s, mark, k) and state.units_on(s, k, "US")]
+            notes.append(
+                f"a Short lands on a random card adjacent to the mark on {mark}"
+                + (f", own units on {', '.join(near)}" if near else "")
+                + " [7.16.4]"
+            )
+    elif observer_unit["card"] == target_card:
         notes.append("a Short lands on a random adjacent card [7.16.4]")
     else:
         short = (geometry.line_between(s, observer_unit["card"], target_card) or [observer_unit["card"]])[-1]
@@ -281,7 +333,7 @@ def order_call_for_fire(s, ctx):
         return
     place = ctx.o.get("--place", target_card)
     if ctx.o.get("--short") == "yes":
-        place = short_place(s, ctx.recipient, target_card, ctx.o)
+        place = short_place(s, ctx.recipient, target_card, ctx.o, ctx.agency)
     if s.get("fm_values") and "Illum" in ctx.agency:
         _cff_illumination(s, ctx, target_card, place)
     elif s.get("fm_values"):
@@ -348,7 +400,15 @@ def _cff_illumination(s, ctx, target_card, place):
 def _cff_pending(s, ctx, target_card, place):
     """[RULE 7.16.3 p.59] Pending Fire Mission marker of an agency with a value table; Battalion Fire Mission 7.16.2B."""
     value = options.int_opt(ctx.o, "--value", "Fire Mission value", s["fm_values"][ctx.agency])
-    pending = {"type": "Pending", "value": value, "source": ctx.target_name, "agency": ctx.agency, "side": "US"}
+    air = ctx.agency in s.get("fm_air", [])  # becomes an Air Strike! marker in 3.7.1 (L696)
+    pending = {
+        "type": "Pending",
+        "value": value,
+        "source": ctx.target_name,
+        "agency": ctx.agency,
+        "side": "US",
+        **({"air": True} if air else {}),
+    }
     state.card(s, place).setdefault("external", []).append(pending)
     use_fire_mission(s, ctx.agency)
     bat = options.list_option(ctx.o, "--battalion")
@@ -372,12 +432,14 @@ def _cff_pending(s, ctx, target_card, place):
     ctx.prot.append(
         f"Pending Fire Mission Marker {ctx.agency} (value {value:+d}) on {place}"
         + (f" (Short, one card closer to the observer instead of {target_card})" if place != target_card else "")
-        + f"; Fire Missions: {s['fire_missions']}; becomes active in 3.7.1 (Incoming!), takes effect in 3.7.4, is removed in 3.7.1 of the following turn [RULE 7.16.3 p.59, 3.7.1 p.17]"
+        + f"; Fire Missions: {s['fire_missions']}; becomes active in 3.7.1 ({'Air Strike!' if air else 'Incoming!'}), takes effect in 3.7.4, is removed in 3.7.1 of the following turn [RULE 7.16.3 p.59, 3.7.1 p.17]"
     )
     own = state.units_on(s, place, "US")
     if own:
         ctx.prot.append(f"WATCH friendly fire: own units on {place} ({', '.join(own)}) are under this Fire Mission")
-    if place == target_card or state.option(s, "U13_target_marker_on_short"):
+    if air:
+        pass  # aircraft keep no Target marker (7.16.5 covers artillery and mortars)
+    elif place == target_card or state.option(s, "U13_target_marker_on_short"):
         move_target_marker(
             s, ctx, place, "; later calls of this firing unit on this card +1 card [RULE 7.16.5 p.59, FM1 p.42]"
         )

@@ -403,7 +403,14 @@ def test_chart_rows_are_consistent():
     """Structure 4 (L282): every row table names chart rows; each R# column has results covering exactly 1..N."""
     from fof import enemy
 
-    tables = (enemy.CAMPAIGN_ROWS, enemy.LAT_ROWS, enemy.DEFENSIVE_ROWS, enemy.SPECIAL_ROWS, enemy.OFFENSIVE_ROWS)
+    tables = (
+        enemy.PREFERENCE_ROWS,
+        enemy.CAMPAIGN_ROWS,
+        enemy.LAT_ROWS,
+        enemy.DEFENSIVE_ROWS,
+        enemy.SPECIAL_ROWS,
+        enemy.OFFENSIVE_ROWS,
+    )
     keys = {k for rows in tables for k, _ in rows if k}
     assert keys == set(enemy.CHART)
 

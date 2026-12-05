@@ -243,6 +243,12 @@ def expected_activity(s):
     """8.1 / Charts 1: No Contact only without any VOF/PDF marker and without a spotted enemy."""
     with cached(s):
         vk = [k for k in s["cards"] if vof_entries(s, k)]
+    # L716 [RULE 8.7.2 p.67 'place its -4 VOF marker on the triggering unit', 8.1]: a Booby Trap marker is a VOF marker
+    vk += [
+        e["card"]
+        for e in s["units"].values()
+        if e.get("booby_trap") and e.get("card") in s["cards"] and e["card"] not in vk
+    ]
     occupants = [k for k in vk if state.units_on(s, k)]
     spotted = any(e["side"] == "Enemy" and e.get("spotted") for e in s["units"].values())
     pdf = any(is_firing(e) and e["target"] != e["card"] for e in s["units"].values())
@@ -302,7 +308,14 @@ def _reaches(s, e, card_id, arc):
         overhead = (e.get("vof_rating") == "H" or e.get("tripod")) and all(
             overhead_possible(s, e["card"], k, card_id) for k in own_between
         )
-        if own_between and not overhead:
+        through_own = (
+            e["side"] == "Enemy"
+            and s.get("enemy_grazing_through_own")
+            and e.get("tripod")
+            and not state.fire_team_side(e)
+            and not state.pinned(e)
+        )  # L708 [Heartbreak Ridge CSR 4 p.13] 'NKPA units capable of Grazing Fire will fire through their own units'
+        if own_between and not overhead and not through_own:
             # [RULE 6.1.1 p.40 ex. 2, K16] the VOF would land on the friendly intervening card; only Overhead Fire
             # (7.2.3: tripod MG or H VOF with the elevation condition) and mortars fire over it
             return False
