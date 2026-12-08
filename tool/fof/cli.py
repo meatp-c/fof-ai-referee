@@ -256,7 +256,7 @@ COMMANDS = [
     (
         "reconstitute",
         "campaign.cmd_reconstitute",
-        "reconstitute <unit> --from=<LAT,..> [--experience=..]",
+        "reconstitute <unit> --from=<LAT,..> [--replacement=n] [--experience=..]",
         "reconstitute a unit from LATs between missions",
     ),
     (

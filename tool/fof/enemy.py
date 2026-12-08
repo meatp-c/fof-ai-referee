@@ -1128,7 +1128,7 @@ def _grenade_prompt(s, ctx, mode, grenade_pb):
     raise rules.Violation(
         f"{'Attempt to Concentrate Fire' if concentrate else 'Grenade Attack (only Point Blank or G! rating)'}: draw "
         f"{enemy_attempt_cards(s, ctx.e, concentrate)} cards "
-        f"(base 2, experience {comms.experience(ctx.e)}{', Leader +1' if leader_cards(s, ctx.e) else ''}{', tripod +1' if concentrate and ctx.e.get('tripod') else ''}), "
+        f"(base 2, experience {comms.experience(ctx.e)}{', Leader +1' if leader_cards(s, ctx.e) else ''}{', tripod +1' if concentrate and state.tripod_mounted(ctx.e) else ''}), "
         f"{'Crosshairs' if concentrate else 'Grenade symbol'}; --success=yes|no --unit=<target unit or cover stack>{largest_target_note(s, ctx.e)} [7.10, 7.11, 8.9] "
         + grenades.draw_watch(
             s,
@@ -1964,7 +1964,7 @@ def leader_cards(s, e):
 def enemy_attempt_cards(s, e, concentrate=False):
     """Cards for an enemy attempt: base 2, experience, Leader +1 (8.9), tripod +1 for Concentrate Fire (7.11.2)."""
     n = 2 + {"Green": -1, "Veteran": 1}.get(comms.experience(e), 0) + leader_cards(s, e)
-    if concentrate and e.get("tripod") and not state.fire_team_side(e):
+    if concentrate and state.tripod_mounted(e):
         n += 1
     return max(1, n)
 

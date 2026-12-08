@@ -35,6 +35,7 @@ KNOWN_OPTIONS = frozenset(
         "--agency",
         "--asset",
         "--from",
+        "--replacement",  # L725 reconstitute with Green Replacement steps
         "--game",  # step.py only; cli.main refuses it with a hint
         "--battalion",
         "--at",
@@ -111,6 +112,7 @@ KNOWN_OPTIONS = frozenset(
         "--value",
         "--target",
         "--extra",
+        "--card",  # L723: event Sniper (Heartbreak Ridge) selects the US card on the command line
     }
 )
 assert not (set(OPT_ALIASES.values()) & set(OPT_ALIASES)), "an alias must not map onto another alias key"

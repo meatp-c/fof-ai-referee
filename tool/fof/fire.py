@@ -17,8 +17,8 @@ def can_fire(e):
         return False  # units inside a Deep Bunker place no VOF [rules.DEEP_BUNKER_REF]
     if state.is_mortar(e) and not state.fire_team_side(e) and (rules.EXPOSED in e["status"] or e.get("indirect")):
         return False  # [RULE 7.3.1 p.53] no fire with Exposed; [RULE 7.3.2 p.53] Indirect Lay replaces Direct Lay
-    if e.get("tripod") and rules.EXPOSED in e["status"] and not state.fire_team_side(e):
-        return False  # [RULE 7.2.1 p.51] tripod MG does not fire with an Exposed marker
+    if state.tripod_mounted(e) and rules.EXPOSED in e["status"]:
+        return False  # [RULE 7.2.1 p.51] tripod MG does not fire with an Exposed marker (L722: either counter side)
     if e.get("at_weapon") in RCL_WEAPONS and e.get("vof_rating") == "H" and rules.EXPOSED in e["status"]:
         return (
             False  # [RULE 7.4 p.54] H VOF rocket launchers/RCL 'cannot fire at all when marked with an Exposed marker'

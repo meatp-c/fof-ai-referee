@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-08 (fifteenth release)
+Updates from the second mission of Heartbreak Ridge (Attack on Hill 773), played at the table to the end, and from
+the between mission sequence after it.
+- L727: `hq <name>` lists the units of the HQ or Staff with their Experience and ammo at the start of the impulse.
+- L726: guard and prisoner records keep the name a unit had at its capture; a later unit taking over that name and being renamed no longer rewrites them.
+- L725: `reconstitute <unit> --replacement=<n>` adds Green Replacement steps (12.4), also to rebuild a company unit that left play without any LAT; `xp promote` refuses to promote those steps (12.2: "These Green Replacements cannot be given promotions").
+- L724: an enemy unit placed by an event on a card with Spotted enemies is Spotted at once (8.5).
+- L723: `event` accepts `--card=` (Heartbreak Ridge Sniper event).
+- L722: the Fire Team side of a tripod machine gun keeps the tripod arrow on most counters, so it does not fire with an Exposed marker and still draws the extra card for Concentrate Fire (7.2.1); unit key `ft_tripod: false` for a counter whose back shows no arrow.
+
 ## 2026-12-05 (fourteenth release)
 Updates from the first mission of the Korea campaign Heartbreak Ridge (Attack on Hill 983-940), played at the table
 to the end, and from the setup of Naktong River Mission 6. Heartbreak Ridge brings a steep ridge with its own movement

@@ -281,7 +281,7 @@ def card_count(
         # [RULE 8.5 Spotting Chart] the spotter's experience is already in spot_modifikatoren ("Spotting Recipient is Green -1 / Veteran +1"), do not count it twice
         return max(1, base + extra), who, base
     n = base + {"Green": -1, "Veteran": 1}.get(experience(who), 0) + extra
-    if action_id in ("4.2.4b", "4.2.4c") and recipient.get("tripod") and not state.fire_team_side(recipient):
+    if action_id in ("4.2.4b", "4.2.4c") and state.tripod_mounted(recipient):
         n += 1  # [RULE 7.11.2 p.56] 'plus one additional card if firing a tripod-mounted machine gun'
     if n <= 0:
         raise rules.Violation(f"Number of cards {n}: attempt not possible [Clarification 1 to 4.2, May 2025]")

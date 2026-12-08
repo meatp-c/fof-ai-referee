@@ -279,9 +279,39 @@ def cmd_hq(s, args):
                 else " 1 Command (Staff Initiative)."
             )
         )
+    print("\n".join(hq_units_table(s, hq)))
     note = events.open_flank_note(s)
     if note:
         print(note)
+
+
+def hq_units_table(s, hq):
+    """V60: the units an HQ or Staff commands, with Experience and ammo, at the start of its impulse. PLT HQ: its
+    platoon with attachments; CO HQ: Staff, units without a platoon and the PLT HQs; Staff: units without a platoon."""
+    units, h = s["units"], s["units"][hq]
+
+    def on_map(n):
+        return n != hq and units[n].get("side") == "US" and units[n].get("card")
+
+    if h.get("level") == "PLT":
+        names = [n for n in units if on_map(n) and units[n].get("platoon") == h.get("platoon")]
+    else:
+        co = h.get("level") == "CO"
+        names = [
+            n
+            for n in units
+            if on_map(n) and not units[n].get("platoon") and (co or units[n]["type"] not in ("HQ", "Staff"))
+        ]
+        names += [n for n in units if co and on_map(n) and units[n].get("level") == "PLT"]
+    lines = [f"Units of {hq} ({h.get('experience')}):"]
+    for n in names:
+        u, a = units[n], units[n].get("ammo")
+        extra = [f"{a['type']} {a['points']}"] if a else []
+        rg = u.get("assets", []).count("Rifle Grenade")
+        extra += [f"Rifle Grenade {rg}"] if rg else []
+        steps = f" ({u['steps']} steps)" if u.get("steps", 1) > 1 else ""
+        lines.append(f"- {n}{steps}: {u.get('experience')}{', ' + ', '.join(extra) if extra else ''} [{u['card']}]")
+    return lines
 
 
 def cmd_card(s, args):
@@ -2420,7 +2450,7 @@ def draw_core(s, ctx):
         if action_id == "4.2.4a"
         else f", experience {comms.experience(who)} of the {'originator' if action_id.startswith('4.2.3') else 'recipient'}"
     )
-    if action_id in ("4.2.4b", "4.2.4c") and recipient.get("tripod") and not state.fire_team_side(recipient):
+    if action_id in ("4.2.4b", "4.2.4c") and state.tripod_mounted(recipient):
         core += ", tripod MG +1"  # the extra card comms.card_count adds (7.11.2), named in the breakdown too
     if ctx.mods:
         core += ", " + ", ".join(f"{t} {m:+d}" for t, m in ctx.mods) + (", minimum 1" if action_id == "4.2.4a" else "")

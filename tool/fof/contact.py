@@ -1059,6 +1059,16 @@ def package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
     return True
 
 
+def spot_mixed_card(s, side, card, prot):
+    """L724 [RULE 8.5 p.65] 'A card can never contain both Spotted and Unspotted enemy units ... the Unspotted units
+    immediately become Spotted' (an event unit can join enemies on their card, e.g. the Sniper event)."""
+    units = [x for x in s["units"].values() if x.get("side") == side and x.get("card") == card]
+    if any(x.get("spotted") for x in units) and not all(x.get("spotted") for x in units):
+        for x in units:
+            x["spotted"] = True
+        prot.append(f"{card}: Spotted enemies already there, all enemies on {card} are Spotted [8.5 p.65]")
+
+
 def place_event_unit(s, u, place, toward, source, o, prot, *, cover_id=None, var=None, ref="mission event", aim=True):
     """L712: one enemy unit placed by a Higher HQ event (no PC marker, no package draw): the unit record, cover
     marker and open-fire path of a package unit [8.3, 8.4.3]. u: a package-style unit record; place: its card;
@@ -1076,6 +1086,7 @@ def place_event_unit(s, u, place, toward, source, o, prot, *, cover_id=None, var
     fname = commands.new_name(s, u["type_name"], reuse_removed=True)
     s["units"][fname] = e
     package_structure(s, e, fname, cid, place, toward, prot)
+    spot_mixed_card(s, e["side"], place, prot)
     prot.append(
         f"Enemy {fname} ({u['type_name']}, VOF {e['vof_rating']}, {e['steps']} step(s)"
         + (f", {e['ammo']['points']} {e['ammo']['type']}" if e.get("ammo") else "")

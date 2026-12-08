@@ -574,6 +574,11 @@ def cmd_xp_promote(s, args):
         mix = [e.get("experience")] * e_steps  # [RULE 12.4 p.81] all steps count as the unit's level
     if new:
         e.pop("step_levels", None)
+    elif frm == "Green" and e.get("replacement_steps") and mix.count(frm) - e["replacement_steps"] < steps:
+        # L725 [RULE 12.2 p.81] 'These Green Replacements cannot be given promotions with spare Experience Points'
+        raise rules.Violation(
+            f"{n}: {e.get('replacement_steps', 0)} of its Green steps are Replacements and cannot be promoted [RULE 12.2 p.81]"
+        )
     elif mix.count(frm) < steps:
         raise rules.Violation(
             f"{n} has {mix.count(frm)} {frm} step(s) ({'+'.join(str(x)[0] for x in mix)}): give the resulting unit level with --result= [RULE 12.6 p.82]"
@@ -1083,8 +1088,10 @@ def cmd_reconstitute(s, args):
     n = args[0]
     o = options.parse_opts(args[1:])
     lats = options.list_option(o, "--from")
-    if not lats:
-        raise rules.Violation("Specify --from=<LAT>[,<LAT>..]")
+    # L725 [RULE 12.4 p.81]: Green Replacement steps also rebuild a unit that left play (no LAT needed)
+    repl = int(options.text_opt(o, "--replacement", _usage("reconstitute")) or 0)
+    if not lats and not repl:
+        raise rules.Violation("Specify --from=<LAT>[,<LAT>..] and/or --replacement=<n>")
     if len(set(lats)) != len(lats):  # a LAT named twice counted twice, then a KeyError
         raise rules.Violation(f"--from names a LAT more than once: {', '.join(lats)}")
     for t in lats:
@@ -1109,15 +1116,16 @@ def cmd_reconstitute(s, args):
     old_level = s["units"][n].get("experience", "Line") if n in s["units"] else None
     if n in s["units"]:
         e = s["units"][n]
-        if state.steps(e) + len(lats) > maxst:
+        if state.steps(e) + len(lats) + repl > maxst:
             raise rules.Violation(f"{n} has at most {maxst} steps")
-        e["steps"] = state.steps(e) + len(lats)
+        e["steps"] = state.steps(e) + len(lats) + repl
         prot.append(f"{n} at {e['steps']} steps")
     else:
-        if len(lats) > maxst:
+        if len(lats) + repl > maxst:
             raise rules.Violation(f"{n} has at most {maxst} steps")
         e = copy.deepcopy(orig)
-        e.update(card=s["units"][lats[0]]["card"], area="open", status=[], steps=len(lats), target=None)
+        card = s["units"][lats[0]]["card"] if lats else "S1"
+        e.update(card=card, area="open", status=[], steps=len(lats) + repl, target=None)
         for key in ("skills", "skills_note"):  # Skill markers of the setup went with the old unit (12.7)
             e.pop(key, None)
         if state.is_hq(e):
@@ -1133,7 +1141,7 @@ def cmd_reconstitute(s, args):
         if state.is_hq(e):
             s["commands"].setdefault(n, {"available": 0, "saved": 0, "activated": False, "done": False})
         prot.append(
-            f"{n} with {len(lats)} step(s) on {e['card']}"
+            f"{n} with {len(lats) + repl} step(s) on {e['card']}"
             + (", Green (new HQs are always Green)" if state.is_hq(e) else "")
         )
     level = options.text_opt(o, "--experience", _usage("reconstitute"))
@@ -1144,12 +1152,14 @@ def cmd_reconstitute(s, args):
         e.pop("step_levels", None)
         prot.append(f"Experience {level} (12.6 table, promotions via xp spend)")
     elif not state.is_hq(e):
-        old_steps = state.steps(e) - len(lats)
+        old_steps = state.steps(e) - len(lats) - repl
         # [RULE 3.9 step 3, 12.2 'Reduce all other LAT units to Green']: each LAT counts as one Green step
         # a guard step that returned between the missions keeps its original level (8.15), it is not a LAT
-        levels = [old_level] * old_steps + [
-            s["units"][t].get("experience", "Green") if s["units"][t].get("guard_return") else "Green" for t in lats
-        ]
+        levels = (
+            [old_level] * old_steps
+            + [s["units"][t].get("experience", "Green") if s["units"][t].get("guard_return") else "Green" for t in lats]
+            + ["Green"] * repl
+        )
         derived = experience_from_steps(levels)  # [RULE 12.6 p.82]
         if derived:
             e["experience"], e["step_levels"] = derived, levels  # the mix serves promotions in this window
@@ -1162,7 +1172,11 @@ def cmd_reconstitute(s, args):
             )
     for t in lats:
         del s["units"][t]  # merged into the reconstituted unit (3.9 step 3), not a removal from play
-    prot.append(f"used up: {', '.join(lats)}")
+    if lats:
+        prot.append(f"used up: {', '.join(lats)}")
+    if repl:
+        e["replacement_steps"] = e.get("replacement_steps", 0) + repl
+        prot.append(f"{repl} Green Replacement step(s), not promotable with Experience Points [12.2, 12.4 p.81]")
     state.save_state(s, "Reconstitution: " + "; ".join(prot), "3.9 p.17, 12.6 p.82")
     if s.get("mission_end"):
         state.MARKER_NOTES.clear()  # the mission is over: the fire of the used-up teams needs no marker lines

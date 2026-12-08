@@ -332,6 +332,8 @@ UNIT = {
     "panzerfaust": ("setup", "carries a Panzerfaust"),
     "at_weapon": ("setup", "AT weapon (chart key)"),
     "tripod": ("setup", "tripod-mounted machine gun (+1 card for Concentrate Fire)"),
+    "replacement_steps": ("mission", "Green Replacement steps in the unit, not promotable (L725, 12.2/12.4)"),
+    "ft_tripod": ("setup", "false: the Fire Team side of this tripod machine gun shows no tripod arrow (L722)"),
     "mortar": ("setup", "mortar unit"),
     "indirect": ("phase", "mortar in Indirect Lay"),
     "breakdown": ("setup", "breakdown rule (mtr_sec, ...)"),

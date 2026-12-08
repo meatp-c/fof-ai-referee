@@ -15,7 +15,8 @@ from . import state
 ABBREVIATION = {"Assault Team": "AT", "Fire Team": "FT", "Paralyzed Team": "P", "Litter Team": "L"}
 SUFFIXES = ("", "b", "c", "d", "e", "f", "g", "h")
 # free text and the records of what happened keep the name the counter had at the time
-KEEP = ("protocol", "xp", "setup_units", "removed_from_play", "terrain_catalog")
+# records of past events keep the name a unit had then (guards and prisoners: TOOL note heartbreak_m2 entry 734)
+KEEP = ("protocol", "xp", "setup_units", "removed_from_play", "terrain_catalog", "guards", "prisoners")
 
 
 def base_label(s: state.GameState, e: state.Unit) -> str:

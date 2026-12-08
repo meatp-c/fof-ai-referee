@@ -521,6 +521,13 @@ def fire_team_side(e: Unit) -> bool:
     return rules.FIRE_TEAM_SIDE in e["status"]
 
 
+def tripod_mounted(e: Unit) -> bool:
+    """L722 [RULE 7.2.1 p.51 'An arrow symbol over the VOF rating indicates that the MG is on a heavy tripod mount']
+    the counter side in play shows the tripod arrow. The named Fire Team side of a tripod machine gun keeps the arrow
+    on most counters (E33); a setup marks a Fire Team side without it with ft_tripod false."""
+    return bool(e.get("tripod")) and (not fire_team_side(e) or bool(e.get("ft_tripod", True)))
+
+
 def in_deep_bunker(e: Unit) -> bool:
     """Inside a Deep Bunker (either side): no VOF, no Spot, no pyrotechnics, no Grenade Attack [rules.DEEP_BUNKER_REF]."""
     return bool(e.get("deep_bunker")) and e.get("area") == e["deep_bunker"]
