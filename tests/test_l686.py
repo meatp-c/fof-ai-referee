@@ -25,11 +25,12 @@ def test_extension_is_asked_for_although_a_valid_card_exists(board):
 
 
 def test_reading_a_walks_on_behind_a_card_without_los(board):
-    """Front from 11 at range V: smoke on 31 hides it, the walk still reaches row 4 (a Hill there could see)."""
+    """Front from 11 at range V: the Hill on 21 hides 31, the walk still reaches row 4 (a Hill there could see).
+    Smoke or Incoming! on the line is different, it blocks at every elevation (L735, tests/test_l731_l736.py)."""
     from fof import contact
 
     board["units"]["US1"] = unit("11")
-    board["cards"]["31"]["external"].append({"type": "Smoke", "value": 0, "source": "HC Smoke"})
+    board["cards"]["21"]["elevation"] = 2
     cands, missing, reasons = contact._scan_direction(board, dict(HMG), "11", "Front", 3, PDF)
     assert cands == ["21"] and missing == (4, 1) and any(r.startswith("31: no LOS") for r in reasons)
     board["options"]["U19_extend_to_range"] = False

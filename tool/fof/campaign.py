@@ -133,6 +133,8 @@ def guards_returning(s, prot):
                 for g in guards
             )
         )
+    if s.get("campaign", {}).get("replacement_green") == "full":
+        return  # L736: every missing step is replaced
     lost = s.get("us_casualties_total", 0) + s.get("us_captured", 0)
     prot.append(
         f"Replacements only for steps lost as casualties or prisoners ({lost} this mission); surplus replacement "
@@ -145,6 +147,10 @@ def replacement_text(k, casualties):
     step per 'veteran_per_casualties' casualty steps. A campaign that grants none after this mission sets
     'replacement_green' 0 and 'veteran_per_casualties' 0 (L651, e.g. Naktong missions 2 to 5, CSR 4)."""
     green, per = k.get("replacement_green", 6), k.get("veteran_per_casualties", 4)
+    if green == "full":  # L736: the mission instructions replenish the whole TO&E
+        return "replacements: enough Green steps to fully replenish the TO&E (mission instructions)" + (
+            f" ({k['replacement_note']})" if k.get("replacement_note") else ""
+        )
     if not green and not per:
         return "no replacements after this mission" + (
             f" ({k['replacement_note']})" if k.get("replacement_note") else ""
@@ -1112,7 +1118,7 @@ def cmd_reconstitute(s, args):
                 f"{n}: 'KATUSA steps cannot be used to reconstitute a Platoon HQ' ({', '.join(kat)}) [{rules.KATUSA_REF}]"
             )
     prot = []
-    maxst = orig.get("steps", 1)
+    maxst = orig.get("toe_steps", orig.get("steps", 1))  # L736: TO&E size when the unit started below it
     old_level = s["units"][n].get("experience", "Line") if n in s["units"] else None
     if n in s["units"]:
         e = s["units"][n]

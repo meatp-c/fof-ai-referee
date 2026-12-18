@@ -11,6 +11,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import sys
 from typing import Any, Callable
 
@@ -255,17 +256,72 @@ def _touching(s, a, b):
     return max(abs(ca["row"] - cb["row"]), abs(ca["column"] - cb["column"])) == 1
 
 
+def _cards_between(s, a, b):
+    """Cards on the straight line between a and b (same row, column or diagonal), without a and b."""
+    ca, cb = s["cards"].get(a, {}), s["cards"].get(b, {})
+    if None in (ca.get("row"), ca.get("column"), cb.get("row"), cb.get("column")):
+        return []
+    dr, dc = cb["row"] - ca["row"], cb["column"] - ca["column"]
+    n = max(abs(dr), abs(dc))
+    if n < 2 or (dr and dc and abs(dr) != abs(dc)):
+        return []
+    at = {(c.get("row"), c.get("column")): k for k, c in s["cards"].items()}
+    steps = [(ca["row"] + i * dr // n, ca["column"] + i * dc // n) for i in range(1, n)]
+    return [at[p] for p in steps if p in at]
+
+
+def pdf_edge(s, a, b):
+    """[6.3.1] The edge the PDF marker from a towards b lies on: (a, first card on the line to b)."""
+    between = _cards_between(s, a, b)
+    return (a, between[0] if between else b)
+
+
+def pdf_edges(s):
+    """{marker edge: the PDFs (from card, to card) whose marker lies on it}."""
+    out: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for p in pdf_pairs(s):
+        out.setdefault(pdf_edge(s, *p), set()).add(p)
+    return out
+
+
+def pdf_back(s, a, b):
+    """Units whose PDF crosses the marker edge of the PDF from a towards b in the opposite direction: both PDFs
+    share one double-headed marker (6.3.1), also when one of them fires on past the neighbouring card (L729)."""
+    x, y = pdf_edge(s, a, b)
+    if not _touching(s, x, y):
+        return []
+    return sorted(
+        n
+        for n, e in s["units"].items()
+        if e.get("target") and e["target"] != e.get("card") and not e.get("indirect")
+        if pdf_edge(s, e["card"], e["target"]) == (y, x)
+    )
+
+
 def pdf_shared(s, a, b):
-    """One PDF marker serves both directions between a and b (adjacent cards, 6.3.1)."""
-    return _touching(s, a, b)
+    """One double-headed PDF marker serves the PDF from a towards b and a PDF coming back across the same edge."""
+    return bool(pdf_back(s, a, b))
 
 
 def mutual_pdfs(s):
-    """Pairs of adjacent cards whose units fire at each other along a PDF (V16). The marker lies on the edge of the
-    firing card [6.3.1], so only adjacent cards share one double-headed marker; with a card in between each side keeps
-    its own single-arrow marker (L664)."""
-    pdf = pdf_pairs(s)
-    return {tuple(sorted(p)) for p in pdf if (p[1], p[0]) in pdf and _touching(s, *p)}
+    """Pairs of adjacent cards with one double-headed PDF marker on their common edge (V16). The marker lies on the
+    edge of the firing card [6.3.1], so two PDFs share it when they cross the same edge in opposite directions, also
+    when one of them fires on past the neighbour (L729). Opposing PDFs whose markers lie on different edges (a card
+    in between) keep two single-arrow markers (L664)."""
+    edges = pdf_edges(s)
+    return {tuple(sorted(e)) for e in edges if (e[1], e[0]) in edges and _touching(s, *e)}
+
+
+def facing_pdfs(s):
+    """L729 (E179, E201): pairs of non-adjacent cards whose units fire at each other. Each firing card keeps its own
+    single-arrow PDF marker on its own edge [6.3.1]; the VOF lies on the closest occupied card [6.1.2]. A pair whose
+    markers share an edge with another PDF is covered by mutual_pdfs."""
+    pdf, shared = pdf_pairs(s), mutual_pdfs(s)
+    return {
+        tuple(sorted(p))
+        for p in pdf
+        if (p[1], p[0]) in pdf and not _touching(s, *p) and tuple(sorted(pdf_edge(s, *p))) not in shared
+    }
 
 
 def sniper_vof_cards(s):
@@ -290,11 +346,16 @@ def marker_changes(old, new):
     keep_weaker = "options" in new and option(new, "U46_weaker_vof_marker_stays")
     keep_old, keep_new = (underlying_vof(old), underlying_vof(new)) if keep_weaker else ({}, {})
     ma, mb = mutual_pdfs(old), mutual_pdfs(new)
+    edges = pdf_edges(new)
     for x, y in sorted(mb - ma):
-        lines.append(f"PDF {x} and {y} fire at each other: turn the PDF marker to the double-arrow side [6.3.1, V16]")
+        direct = edges[(x, y)] | edges[(y, x)] == {(x, y), (y, x)}
+        lines.append(
+            (f"PDF {x} and {y} fire at each other" if direct else f"PDFs cross the edge between {x} and {y} both ways")
+            + ": turn the PDF marker to the double-arrow side (one marker) [6.3.1, V16]"
+        )
     left = pdf_pairs(new)
     for x, y in sorted(ma - mb):
-        if (x, y) in left or (y, x) in left:
+        if (x, y) in edges or (y, x) in edges:
             lines.append(
                 f"PDF between {x} and {y} no longer mutual: turn the PDF marker back to the single arrow [6.3.1]"
             )
@@ -303,8 +364,8 @@ def marker_changes(old, new):
                 f"PDF between {x} and {y}: nobody fires along it any more, remove the PDF marker [6.1.2, 6.3.1]"
             )
     for x, y in sorted(pdf_pairs(old) - left):  # a one-way PDF disappeared
-        if tuple(sorted((x, y))) in ma or (y, x) in left:
-            continue
+        if tuple(sorted(pdf_edge(old, x, y))) in ma:
+            continue  # a shared marker is handled above; with a card in between x has its own marker (L729)
         lines.append(f"PDF from {x} to {y}: nobody fires along it any more, remove the PDF marker [6.1.2]")
     for k in sorted(set(a) | set(b)):
         va, ca, ua, ea = a.get(k, (None, False, None, None))
@@ -357,7 +418,81 @@ def marker_changes(old, new):
             )
         elif k in sa and k not in sb:
             lines.append(f"{k}: remove the Sniper VOF marker (-3) [7.15 p.57]")
+    fa = facing_pdfs(old)
+    changed = {k for k in set(a) | set(b) if a.get(k) != b.get(k)} | (set(sa) ^ set(sb))
+    for x, y in sorted(facing_pdfs(new)):
+        between = _cards_between(new, x, y)
+        if (x, y) in fa and not changed & {x, y, *between}:
+            continue
+        lines.append(  # L729: said again whenever a marker on this line changes, so it is not announced as mutual
+            f"PDF {x} to {y} and {y} to {x} with a card in between: two single-arrow markers, one on the edge of "
+            f"each firing card; no double arrow, {', '.join(between) or 'the card between'} gets no PDF marker from "
+            f"this pair, only the VOF lies on the closest occupied card [6.3.1, 6.1.2, E179]"
+        )
     return lines
+
+
+def marker_table(old, new, lines):
+    """L740 (V58): the PDF and VOF marker changes of one save as one table (card | change), sorted by origin card;
+    beneath each PDF row the row of its target card with the markers that lie there afterwards. lines: the result of
+    marker_changes(old, new), whose card lines become the VOF rows."""
+
+    def name(v):
+        return f"{rules.VOF_NAME.get(v[0], v[0])} {v[1]:+d}"
+
+    vof: dict[str, list[str]] = {}
+    for x in lines:
+        k, _, rest = x.partition(": ")
+        if k in new["cards"]:
+            vof.setdefault(k, []).append(re.sub(r" \[[^\]]*\]| \(strongest VOF counts\)", "", rest))
+    b, snipers = marker_summary(new), sniper_vof_cards(new)
+    below = underlying_vof(new) if "options" in new and option(new, "U46_weaker_vof_marker_stays") else {}
+
+    def card_row(k):
+        top, cf, us, en = b.get(k, (None, False, None, None))
+        lies = (
+            ([name(top)] if top else [])
+            + [name(v) for v in sorted(below.get(k, {}))]  # weaker markers that stay next to the top one (V49)
+            + ([f"upper right {name(us)}"] if us else [])
+            + ([f"lower left {name(en)}"] if en else [])
+            + (["Sniper -3"] if k in snipers else [])
+            + (["Crossfire"] if cf else [])
+        )
+        return f"{k} | {'; '.join(vof.get(k, ['VOF unchanged']))}; lies: {', '.join(lies) or 'nothing'}"
+
+    pa, pb, ea, eb = pdf_pairs(old), pdf_pairs(new), pdf_edges(old), pdf_edges(new)
+    ma, mb = mutual_pdfs(old), mutual_pdfs(new)
+    groups, done = [], set()
+    for x, y in sorted(pa ^ pb):
+        if (x, y) in pb:
+            edge = pdf_edge(new, x, y)
+            shared = tuple(sorted(edge))
+            who = sorted(
+                n
+                for n, e in new["units"].items()
+                if (e.get("card"), e.get("target")) == (x, y) and not e.get("indirect")
+            )
+            how = f"PDF new ({', '.join(who)})" + (
+                f", double-arrow marker between {edge[0]} and {edge[1]}"
+                if shared in mb and not (edge in ea and shared in ma)
+                else ", marker already lies there"
+                if edge in ea
+                else ""
+            )
+        else:
+            edge = pdf_edge(old, x, y)
+            how = "PDF gone" + (
+                ", marker stays (another PDF crosses this edge)"
+                if edge in eb
+                else f", marker between {edge[0]} and {edge[1]} back to the single arrow"
+                if edge[::-1] in eb and tuple(sorted(edge)) in ma
+                else ""
+            )
+        groups.append(((x, 0, y), [f"{x}>{y} | {how}"] + ([] if y in done else [card_row(y)])))
+        done.add(y)
+    groups += [((k, 1, ""), [card_row(k)]) for k in vof if k not in done]
+    rows = [r for _, g in sorted(groups) for r in g]
+    return ["Marker table, card | change (V58):\n  " + "\n  ".join(rows)] if rows else []
 
 
 def write_atomic(path: pathlib.Path, text: str) -> None:
@@ -431,7 +566,9 @@ def save_state(s: GameState, entry: str | None = None, rule: str | None = None) 
                 if old_phase == "3.7.4" and s.get("_ce_start"):
                     base = load_snapshot(s["_ce_start"], s["protocol"])
                 s.pop("_ce_start", None)
-                MARKER_NOTES.extend(marker_changes(base if base is not None else old_state(), s))
+                prev = base if base is not None else old_state()
+                lines = marker_changes(prev, s)
+                MARKER_NOTES.extend(lines + marker_table(prev, s, lines))
     except (ValueError, KeyError):
         pass  # announcement only; never blocks saving
     text = json.dumps(s, indent=1, ensure_ascii=False)  # serialized once, after the bookkeeping above
@@ -626,7 +763,8 @@ def us_front(s: GameState) -> int:
 
 
 def top_row(s: GameState) -> int:
-    return max(c["row"] for c in s["cards"].values() if not c.get("outside"))
+    # L744: Staging and Tank Support Area cards (L737, rows 1 to 5 beside the map) are not mission rows
+    return max(c["row"] for c in s["cards"].values() if not c.get("outside") and not c.get("staging"))
 
 
 VOF_MARKER_SIDES = (("Small Arms", "All Pinned"), ("Automatic Weapons", "Heavy Weapons"))

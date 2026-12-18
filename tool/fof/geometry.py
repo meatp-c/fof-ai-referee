@@ -39,6 +39,8 @@ def step_ok(s, a, b):
     if not adjacent(s, a, b):
         return False
     ca, cb = state.card(s, a), state.card(s, b)
+    if bool(ca.get("support")) != bool(cb.get("support")):
+        return False  # L737: a Tank Support Area is no part of the map, nothing moves between the two
     return not s.get("no_diagonal") or ca["row"] == cb["row"] or ca["column"] == cb["column"]
 
 

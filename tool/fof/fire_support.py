@@ -44,8 +44,13 @@ def _cff_agency(s, o, fm):
     if isinstance(fm, dict) and fm.get(agency, 0) <= 0:
         raise rules.Violation(f"No {agency} Fire Mission left ({fm}) [7.16.1, Normandy M1 p.17]")
     blocked = s.get("fm_blocked") or {}
-    if blocked.get("turn") == s["turn"] and s.get("fm_group", {}).get(agency, agency) == blocked.get("group"):
-        raise rules.Violation(f"Artillery Displacing: {blocked['group']} not available this turn [Normandy M1 p.18]")
+    bg = blocked.get("group")
+    if blocked.get("turn") == s["turn"] and s.get("fm_group", {}).get(agency, agency) in (
+        bg if isinstance(bg, list) else [bg]
+    ):
+        raise rules.Violation(
+            f"Higher HQ Event: {s.get('fm_group', {}).get(agency, agency)} not available this turn [mission events]"
+        )
     return agency
 
 
@@ -359,8 +364,9 @@ def move_target_marker(s, ctx, place, note):
     key = target_marker_key(s, ctx.agency)
     old = s.setdefault("target_marker", {}).get(key)
     s["target_marker"][key] = place
+    counter = s.get("target_marker_names", {}).get(key)  # L732 (E204): which numbered counter to place
     ctx.prot.append(
-        f"Target marker ({ctx.agency} Concentration) on {place}"
+        f"Target marker ({ctx.agency} Concentration{', counter ' + counter if counter else ''}) on {place}"
         + (f", moved from {old}" if old and old != place else "")
         + note
     )
@@ -428,6 +434,27 @@ def _cff_pending(s, ctx, target_card, place):
             state.card(s, bk).setdefault("external", []).append(dict(pending))
         ctx.prot.append(
             f"Battalion Fire Mission: additional Pending markers {ctx.agency} ({value:+d}) on {', '.join(bat)}, without observer LOS [RULE 7.16.2B p.58]"
+        )
+    if ctx.agency in s.get("fm_two_cards", []) and place == target_card:
+        # L728 [Heartbreak Ridge M3 p.22 'A successful Napalm attack hits the target card and 1 adjacent card'; rules
+        # forum: the player chooses the second card, it may be out of the observer's LOS]
+        k2 = ctx.o.get("--second")
+        if (
+            not k2
+            or k2 not in s["cards"]
+            or geometry.distance(s, target_card, k2) != 1
+            or state.card(s, k2).get("staging")
+        ):
+            nb = [
+                k for k in s["cards"] if geometry.distance(s, target_card, k) == 1 and not s["cards"][k].get("staging")
+            ]
+            raise rules.Violation(
+                f"{ctx.agency} hits {target_card} and one adjacent card of your choice (LOS not needed): "
+                f"--second=<card> from {', '.join(nb)}"
+            )
+        state.card(s, k2).setdefault("external", []).append(dict(pending))
+        ctx.prot.append(
+            f"{ctx.agency}: second Pending marker ({value:+d}) on {k2}, chosen by the player, no LOS needed"
         )
     ctx.prot.append(
         f"Pending Fire Mission Marker {ctx.agency} (value {value:+d}) on {place}"

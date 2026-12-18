@@ -1046,6 +1046,9 @@ def traffic(s, card_id):
 def do_move(s, n, card_id, area, prot):
     e = s["units"][n]
     from_ = e["card"]
+    if e.pop("support_fire", None):  # L737: a tank fires in support only along the row it stands beside
+        fire.cease_fire(e)
+        prot.append(f"{n} leaves {from_}: its Tank Support fire ends, remove its PDF marker [mission special rule]")
     # vehicle and passengers move together; the board-wide open_fire runs once after the last of them
     commands.move_unit(s, n, card_id, area, exposed=False, prot=prot, open_all=False)
     for p in passengers(s, n):
@@ -1062,6 +1065,93 @@ def do_move(s, n, card_id, area, prot):
         action["slow"] = True
         prot.append(f"{card_id} is SLOW: {n} must stop moving here [10.5.2 C, 5.2.4]")
     prot.append(f"{n} moves {from_} to {card_id} (+1 moving target on {card_id}) [10.5.2 C]")
+
+
+def tank_support_fire(s, smoke_card, target, prot):
+    """L737, mission special rule 'Tank Support' (setup key tank_support): tanks in a Tank Support Area beside the map
+    lay no Basic VOF by themselves. Activated tanks open fire with their Basic VOF on a colored smoke signal (the
+    signal is for the card the smoke lies on or for an adjacent card) and cease fire in Clean Up. They hit only cards
+    of the support column that hold Spotted enemy units; a tank fires along its own row. The smoke has to lie in a
+    column the Tank Support Area can see (setup tank_support.smoke_columns; 4.4.1 asks for a LOS to the signal)."""
+    ts = s.get("tank_support")
+    if not ts:
+        raise rules.Violation("--tank-target: this mission has no Tank Support Area")
+    if s.get("tank_support_blocked") == s["turn"]:
+        raise rules.Violation("No tank support this turn (Higher HQ Event) [mission events]")
+    c = state.card(s, target)
+    if c.get("staging") or c.get("column") != ts.get("column", 1):
+        raise rules.Violation(
+            f"{target}: the tanks only reach cards of column {ts.get('column', 1)} [mission special rule]"
+        )
+    if target != smoke_card and not geometry.adjacent(s, smoke_card, target):
+        raise rules.Violation(
+            f"{target} is neither the smoke card {smoke_card} nor adjacent to it [mission special rule]"
+        )
+    seen = ts.get("smoke_columns") or [ts.get("column", 1)]
+    if state.card(s, smoke_card).get("column") not in seen:
+        raise rules.Violation(
+            f"The smoke on {smoke_card} cannot be seen from the Tank Support Area (only columns "
+            f"{', '.join(map(str, seen))}) [4.4.1 p.30, reading]"
+        )
+    if not state.valid_target(s, target, "US"):
+        raise rules.Violation(f"{target}: only cards with Spotted enemy units may be designated as tank targets")
+    row, shooters, waiting, why = c["row"], [], [], []
+    for n, e in s["units"].items():
+        k = s["cards"].get(e.get("card") or "")
+        if not (is_vehicle(e) and e["side"] == "US" and k and k.get("support")):
+            continue
+        if k["row"] != row:
+            why.append(f"{n} stands beside row {k['row']}")
+        elif not (e.get("ammo") or {}).get("points"):
+            why.append(f"{n} has no ammo")
+        elif not activated(e):
+            waiting.append(n)
+        else:
+            shooters.append(n)
+    if not shooters and not waiting:
+        raise rules.Violation(
+            f"No tank can answer the signal for {target}: {'; '.join(why) or 'no tank in the Tank Support Area'} "
+            "[mission special rule]"
+        )
+    s.setdefault("tank_signals", []).append({"turn": s["turn"], "smoke": smoke_card, "target": target})
+    for n in shooters:
+        _support_open_fire(s, n, target, prot)
+    if waiting:
+        prot.append(
+            f"Not Activated yet: {', '.join(waiting)}; a tank beside row {row} that is Activated later this turn "
+            f"(4.2.1i) answers the signal for {target} [mission special rule]"
+        )
+    own = state.units_on(s, target, "US")
+    if own:
+        prot.append(
+            f"WATCH friendly fire: the tank fire on {target} also hits {', '.join(own)} (VOF from another card) [6.2.1]"
+        )
+
+
+def _support_open_fire(s, n, target, prot):
+    e = s["units"][n]
+    fire.cease_fire(e)
+    e["target"], e["support_fire"] = target, True
+    prot.append(
+        f"{n} opens fire on {target} (Tank Support, Basic VOF {e.get('vof_rating')}), PDF from {e['card']} to "
+        f"{target}; ceases fire in Clean Up; 1 Tank ammo in the Combat Effects Segment (7.18) [mission special rule]"
+    )
+
+
+def tank_support_join(s, n, prot):
+    """L737: a tank Activated after the smoke signal of this turn answers it (the smoke lies until Clean Up)."""
+    e = s["units"][n]
+    k = s["cards"].get(e.get("card") or "")
+    if not (k and k.get("support") and is_vehicle(e)) or s.get("tank_support_blocked") == s["turn"]:
+        return
+    if not (e.get("ammo") or {}).get("points"):
+        return
+    for sig in s.get("tank_signals", []):
+        t = s["cards"].get(sig["target"])
+        if sig["turn"] == s["turn"] and t and t["row"] == k["row"] and state.valid_target(s, sig["target"], "US"):
+            _support_open_fire(s, n, sig["target"], prot)
+            fire.open_fire(s, prot)
+            return
 
 
 def check_move_vehicle(s, n, card_id):
@@ -1138,6 +1228,13 @@ def cmd_vehicle(s, args):
     handler = VEHICLE_SUBCOMMANDS.get(sub)
     if handler is None:
         raise rules.Violation(cmd_vehicle.__doc__)
+    if sub in ("fire", "cf", "spot", "react") and rest and rest[0] in s["units"]:
+        k = s["cards"].get(s["units"][rest[0]].get("card") or "")
+        if k and k.get("support"):  # L737
+            raise rules.Violation(
+                f"{rest[0]} stands in the Tank Support Area: no Spot, Concentrate Fire or AT Fire from there, the "
+                "tanks only answer a colored smoke signal (order 4.2.1c --tank-target=<card>) [mission special rule]"
+            )
     prot = handler(s, rest, o)
     if prot is not None:  # status and traffic save or print on their own
         return finish(s, prot)
@@ -1828,6 +1925,7 @@ def order_4_2_1i(s, ctx):
         raise rules.Violation(f"{ctx.target_name} has no crew and nobody on board to drive it [10.8.1, 10.8.8]")
     recipient["status"].append(rules.ACTIVATED)
     ctx.prot.append(f"{ctx.target_name}: place the Activated marker [4.2.1i, 10.4]")
+    tank_support_join(s, ctx.target_name, ctx.prot)
 
 
 VEHICLE_ORDERS = {"4.2.2h", "4.2.3a", "4.2.4k", "4.2.4l", "4.2.1i"}

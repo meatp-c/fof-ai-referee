@@ -80,13 +80,27 @@ def _pyro_signal(s, type_, target_card, name, o, prot):
     code = s.get("pyro_codes", {}).get(type_)
     prot.append(
         f"{type_} on {target_card} fired"
-        + (f", Mission Log: {code}" if code else ", no assignment (no effect)")
+        + (
+            f", Mission Log: {code}"
+            if code
+            else ", signal for the tanks"
+            if o.get("--tank-target")
+            else ", no assignment (no effect)"
+        )
         + " [4.4.1 p.30]"
     )
     if not code:
         if type_.endswith("Smoke"):  # L696: an unassigned colored smoke can mark a target for an Air Strike (7.16.2 G)
             state.card(s, target_card).setdefault("pyro", []).append(type_)
+            if o.get("--tank-target"):
+                from . import vehicles
+
+                vehicles.tank_support_fire(s, target_card, o["--tank-target"], prot)
         return
+    if o.get("--tank-target"):
+        raise rules.Violation(
+            f"{type_} carries the Mission Log order {code}: a tank signal needs an unassigned colored smoke"
+        )
     if code in ("FPF", "FPL"):
         if name != s.get("co_hq"):
             raise rules.Violation(f"{code} signal: (CO HQ only) [RULE 4.4.1 p.30]")

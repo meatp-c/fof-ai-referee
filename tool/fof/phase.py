@@ -845,6 +845,7 @@ def campaign_clean_up(s, prot):
         "event_task",
         "event_flank",
         "fm_blocked",
+        "tank_support_blocked",
         "bn_unavailable",
         "event_ammo",
         "hold_up",  # a turn-stamped event lives for its turn only
@@ -876,6 +877,11 @@ def cmd_end_turn(s, args):
         prot.append("Remove Rain marker, weather back to +0 [Event It's Raining]")
     if state.is_campaign(s):
         campaign_clean_up(s, prot)
+    s.pop("tank_signals", None)
+    for n, e in list(s["units"].items()):
+        if e.pop("support_fire", None):  # L737: the tanks cease fire when the smoke signal is removed
+            fire.cease_fire(e)
+            prot.append(f"{n} ceases fire (smoke signal removed), remove its PDF marker [mission special rule]")
     fire.cease_fire_on_los_loss(s, prot)
     fire.enemy_cease_fire(s, prot)
     # [RULE 3.8 p.17] 'Adjust VOF, PDF and Activity Levels resulting from the Combat Effects Segment and Clean Up';
@@ -895,6 +901,7 @@ def cmd_end_turn(s, args):
     activity_note = fire.update_activity(s)
     if activity_note:
         prot.append(activity_note)
+    prot.append(f"Turn marker from {s['turn'] - 1} to {s['turn']} [3.8 p.17]")  # L741 (V64)
     state.save_state(s, f"Clean Up; turn {s['turn']} begins; " + "; ".join(prot), "3.8 p.17")
     print(f"Turn {s['turn']} begins with phase {s['phase']} {state.phase_name(s)}.")
     briefing.print_board(prot, s)

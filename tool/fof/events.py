@@ -158,8 +158,16 @@ def _friendly_tank_support(s, ev, o, prot, i):
 
 def _friendly_displacing(s, ev, o, prot, i):
     # artillery_displacing, cannon_displacing, mortar_displacing: the firing agency of the event is unavailable
-    s["fm_blocked"] = {"turn": s["turn"], "group": ev.get("group", "15th FA")}
-    prot.append(f"{ev.get('group', '15th FA')} not available this turn (no Call for Fire)")
+    group = ev.get("groups") or ev.get("group", "15th FA")  # L737: one event may block several firing units
+    s["fm_blocked"] = {"turn": s["turn"], "group": group}
+    names = ", ".join(group) if isinstance(group, list) else group
+    prot.append(f"{names} not available this turn (no Call for Fire)")
+
+
+def _friendly_no_tank_support(s, ev, o, prot, i):
+    """L737: Higher HQ Event 'No tank support this turn' (Tank Support Area, setup key tank_support)."""
+    s["tank_support_blocked"] = s["turn"]
+    prot.append("No tank support this turn: the tanks in the Tank Support Area do not answer a smoke signal")
 
 
 def _friendly_checking_up(s, ev, o, prot, i):
@@ -580,6 +588,7 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i in ("situation_report", "comm_trouble"), _friendly_situation_report),
     (lambda i, ev: i == "tank_support", _friendly_tank_support),
     (lambda i, ev: i.endswith("_displacing"), _friendly_displacing),
+    (lambda i, ev: i == "no_tank_support", _friendly_no_tank_support),
     (lambda i, ev: i == "checking_up", _friendly_checking_up),
     (lambda i, ev: i == "trouble_flank", _friendly_trouble_flank),
     (lambda i, ev: i == "flank_pinned", _friendly_flank_pinned),
@@ -684,8 +693,22 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
 
 
 def _enemy_fall_back(s, ev, o, prot, i, without_us):
+    # L737, setup key near_us: 'All non-paralyzed units on or adjacent to a US-occupied card move straight back'
+    near = ev.get("near_us")
+    us_cards = {
+        u["card"]
+        for u in s["units"].values()
+        if u["side"] == "US" and u.get("card") in s["cards"] and not s["cards"][u["card"]].get("staging")
+    }
     for n, e in list(s["units"].items()):
-        if e["side"] != "Enemy" or state.pinned(e):
+        if e["side"] != "Enemy" or e.get("card") not in s["cards"]:
+            continue
+        if near:
+            if e.get("type") == "Paralyzed Team":
+                continue
+            if e["card"] not in us_cards and not any(geometry.adjacent(s, e["card"], k) for k in us_cards):
+                continue
+        elif state.pinned(e):
             continue
         if e.get("vehicle") or e.get("on_board"):  # 'infantry units'; passengers take no Event actions (M4 MSR 2)
             continue

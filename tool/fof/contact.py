@@ -1,6 +1,7 @@
 """Potential contact, enemy packages and placement, external VOF markers, mines (8.1 to 8.4, 8.7)."""
 
 import copy
+import math
 import types
 
 from . import briefing, combat, commands, enemy, events, fire, geometry, grenades, migrate, options, rules, state
@@ -145,6 +146,31 @@ def _pc_table(s, c):
     return (s["package_table_counterattack"]["PC A"] if counter else tab), counter
 
 
+def proportional_draw(placeable, listed):
+    """L743 (V63): instead of redrawing, one draw in the R# column that keeps the proportions of the placeable
+    packages (their bands reduced by the common divisor); a single placeable package needs no draw. placeable:
+    the 'R# <band> = package <p>' entries of pc_options, listed: the number of packages in the table."""
+    if len(placeable) == listed:
+        return []  # nothing to redraw
+    parts = []
+    for x in placeable:
+        band, _, p = x.removeprefix("R# ").partition(" = package ")
+        lo, _, hi = band.split("/")[0].partition("-")
+        parts.append((p, int(hi or lo) - int(lo) + 1))
+    if len(parts) == 1:
+        return [f"Only package {parts[0][0]} can be placed: take it without a draw (V63)."]
+    div = math.gcd(*(w for _, w in parts))
+    total = sum(w for _, w in parts) // div
+    if not 2 <= total <= 12:
+        return []  # no R# column for it: keep redrawing
+    rows, at = [], 1
+    for p, w in parts:
+        w //= div
+        rows.append(f"{at}{f'-{at + w - 1}' if w > 1 else ''} = package {p}")
+        at += w
+    return [f"Same proportions in one draw (V63): R{total}: {'; '.join(rows)}."]
+
+
 def pc_options(s, card_id):
     """pc options <card>: for every package of the PC column whether it can be placed from this card and where, per
     direction, with the reason for every card that is not valid. Check them all first, then draw only among the
@@ -240,6 +266,8 @@ def pc_options(s, card_id):
             f"Draw only among: {'; '.join(placeable)}; any other R#: draw again [8.4.3 p.64, E94]. "
             "Direction: redraw one that is listed as 'none'."
         )
+        for line in proportional_draw(placeable, len(tab)):
+            print(line)
     else:
         print(
             f"No package can be placed from {card_id}: the PC marker is discarded without contact, "
@@ -1287,6 +1315,27 @@ def _units_between_extension(s, u, card_id, dr, dc, d, pk):
     return None
 
 
+def _fixed_level_blocks(s, card_id, row, col, no_pdf, us_height):
+    """L738: reading a of 8.4.5 (K75) draws on for the chance of a Hill. Where the mission map fixes the level of the
+    missing card (setup key card_elevation, Heartbreak Ridge), there is no such chance: test the LOS to a card of that
+    level now and return the reason when it is blocked [5.2.2], else None."""
+    level = (s.get("card_elevation") or {}).get(state.card_id(row, col))
+    if level is None:
+        return None
+    k = state.card_id(row, col)
+    s["cards"][k] = {
+        "terrain": "Open", "row": row, "column": col, "elevation": level, "edges": "green" if level > 1 else "white",
+        "cc": 0, "cover": [], "external": [], "outside": True,
+    }  # fmt: skip
+    try:
+        ok, why = geometry.los(s, card_id, k, ha=us_height) if no_pdf else geometry.los(s, k, card_id, hb=us_height)
+    finally:
+        del s["cards"][k]
+    if ok:
+        return None
+    return f"row {row} column {col}: no map extension, the mission map fixes level {level} there and the LOS is blocked ({why}) [5.2.2, 8.4.5]"
+
+
 def _scan_direction(s, u, card_id, dir_name, hi, pk):
     """Walk the cards of one direction from the trigger card [8.4.2, 8.4.3]. Returns (candidates, missing, reasons):
     the valid cards in order, the (row, column) of a card a map extension could add [8.4.5], and for every other card
@@ -1303,7 +1352,7 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
     # [RULE 8.4.5 p.65 'Keep drawing out to max range if there is a chance that hills ... could provide LOS'; rules
     # forum, K75] reading a: a card that blocks the view ends neither the walk nor the extension (L686)
     to_range = state.option(s, "U19_extend_to_range")
-    los_ok, last = not blind, card_id
+    los_ok, last, smoked = not blind, card_id, None
     for d in [1] if m == "close" else range(1, hi + 1):
         row, col = trigger_card["row"] + dr * d, trigger_card["column"] + dc * d
         place_id = geometry.card_at(s, row, col)
@@ -1319,6 +1368,14 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
                 reasons.append(f"row {row} column {col}: no map extension there (front only, {limit} row) [CSR 3]")
             elif between:
                 reasons.append(f"row {row} column {col}: no map extension, {between}")
+            elif smoked:
+                # L735 [RULE 5.4 p.38, 5.2.2]: Smoke or Incoming! on a card of the line blocks every LOS through
+                # it, a Hill beyond does not help (reading a of 8.4.5 covers terrain only)
+                reasons.append(
+                    f"row {row} column {col}: no map extension (Smoke/Incoming! on {smoked} blocks the LOS beyond it) [5.4]"
+                )
+            elif (fixed := _fixed_level_blocks(s, card_id, row, col, no_pdf, us_height)) is not None:
+                reasons.append(fixed)
             elif (
                 (not blind if to_range else los_ok)
                 and not (d > 1 and s.get("sight") == "limited")
@@ -1329,6 +1386,8 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
                 reasons.append(f"row {row} column {col}: no card, no map extension (LOS does not reach it)")
             break
         last = place_id
+        if geometry.blocks_los(state.card(s, place_id), False, s):
+            smoked = smoked or place_id
         if no_pdf:
             # [RULE 8.4.3 p.63 'Max LOS for these units refers to the LOS of the triggering unit', 5.4]
             # a package without PDF counts only the trigger's view: INTO a card with Incoming/Smoke it sees, out of

@@ -1062,7 +1062,7 @@ def fall_back_offmap(s, e):
     Returns the reason or None."""
     c = state.card(s, e["card"])
     top = state.top_row(s)
-    cols = [v["column"] for v in s["cards"].values() if not v.get("outside")]
+    cols = [v["column"] for v in s["cards"].values() if not v.get("outside") and not v.get("staging")]  # L744
     if c["row"] <= top and (c["column"] < min(cols) or c["column"] > max(cols)):
         return "beyond the left/right mission boundary"
     if c["row"] < top:
@@ -1263,11 +1263,18 @@ def _enemy_grenade_concentrate(s, ctx):
     cv = geometry.cover_marker(s, ctx.e)
     if grenade_pb and cv and cv["type"] in rules.STRUCTURES:
         # [RULE 5.3 p.37] Grenade Attack against a Point Blank opponent: unit leaves Bunker/Pillbox and becomes Exposed
+        # L742: a Grenade marker on it expires (7.10.4 'moves ... within its current card'); its fire now belongs to
+        # its own card (5.3 'engage in Point Blank combat', 6.2.1), no PDF out of the Bunker any more
+        grenades.grenade_expires(s, ctx.e, ctx.n, ctx.prot)
+        ctx.e["target"] = ctx.e["card"]
         ctx.e["area"] = "open"
         leave_structure(ctx.e)
         commands.mark(ctx.e, rules.EXPOSED)
         ctx.prot.append(f"{ctx.n} leaves {cv['type']} {cv['id']} for the Point Blank attack, Exposed [5.3 p.37]")
-    grenade_hit = mode == "grenade" and (target_card == ctx.e["card"] or ctx.e.get("vof_rating") == "G" or rg)
+    # L730: the downhill hand grenade at Close Range (CSR 4) is a Grenade Attack too: Grenade marker or Grenade Miss
+    grenade_hit = mode == "grenade" and (
+        target_card == ctx.e["card"] or ctx.e.get("vof_rating") == "G" or rg or ctx.downhill
+    )
     if ctx.o["--success"] == "yes":
         target_unit_name = stack_member(s, target_card, ctx.o.get("--unit"), ctx.e["side"])
         if not target_unit_name:
@@ -1625,6 +1632,9 @@ def _enemy_infiltrate(s, ctx):
     target = ctx.o.get("--target")
     if not target:
         cands = closest_opponent_cards(s, ctx.e)
+        # L734 [RULE 8.6.2 p.66 'cannot legally perform, redraw']: a closest card without a step card (no
+        # diagonal step, CSR 3) is not offered as long as another one can be reached
+        cands = [c for c in cands if c[1]] or cands
         lines = [f"{k} (step to {', '.join(st) or '-'})" for k, st in cands]
         raise rules.Violation(
             "Infiltrate towards closest opposing unit: closest opponent card(s) "

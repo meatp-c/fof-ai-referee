@@ -25,6 +25,10 @@ lists the ones an AI needs most when it reads a game state or writes a setup fil
 | event_tables (friendly/enemy) | Higher HQ event tables |
 | fire_missions, fm_values, fm_group, cff_table | fire missions left, VOF per mission type, battery per type, cards per observer |
 | target_marker | Target/Concentration marker per firing agency |
+| target_marker_names | setup: name of the Target marker counter per firing unit, printed with every Target marker line |
+| tank_support | setup: Tank Support Area beside the map: `column` its tanks can hit, `smoke_columns` they can see |
+| tank_signals | this turn's smoke signals for the Tank Support Area (smoke card, target) |
+| tank_support_blocked | turn in which an event cancels the tank support |
 | assets_pool, pyro_codes | assets not yet issued, pyrotechnic signal codes |
 | objectives (primary, secondary, ap, ccp, cop, route, phaselines) | Tactical Controls (primary, secondary, attack position, CCP, combat outpost, route points, phase lines) |
 | campaign (attempt, attempts_max, xp_table) | campaign data |
@@ -47,6 +51,9 @@ lists the ones an AI needs most when it reads a game state or writes a setup fil
 | card, area | card id, area on the card ("open", or a cover id "C1", "C2") |
 | status | list: "Pinned", "Exposed", "Fire Team side", ... |
 | steps | number of steps |
+| support | setup, card: card of a Tank Support Area (tanks only, no way onto the map) |
+| support_fire | unit: tank firing from a Tank Support Area on a smoke signal, ends in Clean Up |
+| toe_steps | setup: full size of a unit that starts the mission below strength (used by `reconstitute`) |
 | target | card the unit is firing at |
 | vof_rating, range | VOF (S, A, A/S, H, G, ...), range (P, C, L, V) |
 | fire_team_side, ft_vof, ft_range | has a Fire Team side, its VOF and range |

@@ -5,8 +5,9 @@ A command-line "shadow board" plus a working method that lets an AI assistant re
 You announce your moves in chat, the AI checks them with the tool and tells you what is legal,
 which rule applies and which markers to place.
 
-Unofficial fan project. Not affiliated with or endorsed by GMT Games. No rule text, card data or mission data is
-included; you need your own copy of the game and its PDFs.
+**Fields of Fire Deluxe and all original game content are copyright and TM GMT Games, LLC. This is an unofficial,
+fan-made project and not an official GMT Games release.** Not affiliated with or endorsed by GMT Games. No rule text,
+card data or mission data is included; you need your own copy of the game and its PDFs.
 
 **New here and not a programmer?** Read [GETTING_STARTED.md](GETTING_STARTED.md): download, give the AI the folder,
 paste the first prompt.
@@ -105,9 +106,10 @@ Action ids follow the Action Menus (4.2.2a Move, 4.2.2b Move a Platoon, 4.2.2c I
 - Korea (Naktong River, Missions 4 and 5): a daytime defensive mission with enemy tanks and trucks, and an attack over
   five rows with a tank platoon against enemy tanks, both played at the table to the end, with the Between Mission
   Sequence in the tool.
-- Korea (Heartbreak Ridge, Mission 1): the steep ridge (no diagonal movement, hand grenades downhill, a map that only
-  grows to the front), Grenade Preference, PC markers that return in Clean Up, Booby Traps, package tables by row and
-  the events of the campaign, played at the table to the end.
+- Korea (Heartbreak Ridge, Missions 1 to 4): the steep ridge (no diagonal movement, hand grenades downhill, a map that
+  only grows to the front), Grenade Preference, PC markers that return in Clean Up, Booby Traps, package tables by row,
+  the events of the campaign, a FAC with an Air Strike and a tank platoon in a Tank Support Area beside the map, all
+  four played at the table to the end, with the Between Mission Sequences in the tool.
 - One code base: the same `fof.py` is the file used in play, so every fix found at the table lands here.
   `CHANGELOG.md` lists the changes.
 - Vehicles and AT combat (chapter 10) cover the WWII rows of the Vehicle and AT Weapons chart as used in Normandy

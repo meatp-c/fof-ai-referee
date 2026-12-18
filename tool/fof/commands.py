@@ -279,7 +279,8 @@ def cmd_hq(s, args):
                 else " 1 Command (Staff Initiative)."
             )
         )
-    print("\n".join(hq_units_table(s, hq)))
+    if s["units"][hq].get("type") != "Staff":  # L731 (V61): the table only for the CO HQ and the PLT HQs
+        print("\n".join(hq_units_table(s, hq)))
     note = events.open_flank_note(s)
     if note:
         print(note)
@@ -1049,6 +1050,9 @@ def cmd_correct(s, args):
         ):
             s["combat_open"].remove(n)
             s.get("combat_ncm", {}).pop(n, None)  # frozen state without this unit (no VOF against it any more)
+        elif s["phase"] == "3.7.4" and n in s.get("combat_ncm", {}):
+            # L742: the frozen NCM rows still held the Grenade VOF; record them again without it (7.10.4)
+            s["combat_ncm"][n] = [list(x) for x in combat.ncm_rows(s, n)]
         txt = f"Correction {n}: Grenade marker expired, Grenade Miss (-1) on {card_id} ({o['--reason']})"
         state.save_state(s, txt, "7.10.4 p.55")
         print(f"Board: take the Grenade marker from {n}, Grenade Miss marker (-1) on {card_id}")
@@ -1300,6 +1304,7 @@ def _offer_infiltrate_within(s, ctx, old_cv, b):
         return  # no Exposed marker anyway [RULE 5.1.1 p.31]
     if (
         fire.vof_against(s, e["card"], e["side"]) is None
+        or rules.EXPOSED in e["status"]  # L743 [RULE 5.1.4 p.32 'not marked as Exposed']
         or e.get("tripod")
         or e.get("vof_rating") == "H"
         or state.is_mortar(e)
@@ -2310,6 +2315,12 @@ def apply_skill(s, ctx):
             raise rules.Violation(f"Skill in an order: {', '.join(list(SKILL_AUTO) + ['Extra Draw'])} [RULE 12.7 p.82]")
         if skill in SKILL_AUTO and action_id not in SKILL_AUTO[skill]:
             raise rules.Violation(f"{skill} only applies to {', '.join(SKILL_AUTO[skill])} [Player Aid 2, Skills]")
+        if skill in SKILL_AUTO and state.is_lat(recipient):
+            # L739 [RULE 12.7 p.82 'any unit in that platoon'; rules forum: 'A LAT is not part of a platoon so cannot
+            # use a Skill']
+            raise rules.Violation(
+                f"{ctx.target_name} is a Limited Action Team: not part of a platoon, it cannot use {skill} [RULE 12.7 p.82, rules forum]"
+            )
         holder = skill_holder(s, ctx.target_name, skill)
         if skill in SKILL_AUTO and action_id in ("4.2.4b", "4.2.4d") and "--critical" not in o:
             # [RULE 12.7 p.82] 'the cards still need to be drawn to determine if a critical hit or jam takes place'
@@ -2472,6 +2483,11 @@ def draw_prompt(s, ctx):
             and (s.get("fm_group") or {}).get(agency, agency) in (s.get("battalion_fm") or [])
             else ""
         )
+        + (
+            " On success also --second=<card>: Napalm hits one adjacent card of your choice as well (L728)"
+            if action_id == "4.2.4i" and agency in (s.get("fm_two_cards") or [])
+            else ""
+        )
         + f" [RULE 4.2 p.21, {ctx.rule}]"
     )
     kind = {"4.2.4b": "cf", "4.2.4d": "grenade", "4.2.4i": "cff", "4.2.4a": "spot"}.get(action_id, "other")
@@ -2538,7 +2554,9 @@ def cmd_fire(s, args):
         state.card(s, target)
         if e.get("target_open") and target not in e["target_open"]:
             raise rules.Violation(f"{target} not among the candidates {', '.join(e['target_open'])}")
-        if e.get("target_open"):
+        # L743: the same holds for a unit that already joined a PDF (its pending list is gone)
+        reach = e.get("target_open") or ([] if target == e["card"] else fire.fire_candidates(s, n))
+        if reach:
             # [RULE 6.3.5 p.43 'Units will never place an extra PDF if they are able to fire along the card's
             # current PDF', 6.1.1]: a second pending unit on the card joins a PDF chosen meanwhile
             joined = sorted(
@@ -2549,7 +2567,8 @@ def cmd_fire(s, args):
                     and x["side"] == e["side"]
                     and x.get("card") == e["card"]
                     and fire.is_firing(x)
-                    and x["target"] in e["target_open"]
+                    and x["target"] != e["card"]
+                    and x["target"] in reach
                 }
             )
             if joined and target not in joined:

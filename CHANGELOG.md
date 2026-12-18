@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-18 (sixteenth release)
+Updates from the third and fourth mission of Heartbreak Ridge (Attack on Hill 983-940 and Attack on Hill 894), both
+played at the table to the end, and from the between mission sequences after them.
+- L744: Staging and Tank Support Area cards are no mission rows or columns: the top row and the off-map Fall Back at the enemy edge ignore them (8.6.3).
+- L743: fixes found in play: no Infiltrate-within-a-Card offer to a unit marked Exposed (5.1.4); one fire-target draw per card in the Clean Up, the other pending units join the PDF it gives, and `fire` refuses an extra PDF for a unit that can fire along the card's PDF (6.3.5); `pc <card>` names the R# column that keeps the proportions of the placeable packages, or the single placeable package; setup text for a Tank Support Area card.
+- L742: an enemy unit that leaves its Bunker or Pillbox for a Point Blank Grenade Attack (5.3) loses a Grenade marker on it, which becomes a Grenade Miss (7.10.4), and fires on its own card from then on; `correct grenade` in the Combat Effects Segment records the unit's NCM rows again.
+- L741: `endturn` names the Turn marker move.
+- L740: every save with PDF or VOF marker changes also prints them as one table (`Marker table, card | change`), sorted by origin card, beneath each PDF row the target card with its VOF change and the markers that lie there afterwards.
+- L739: a Limited Action Team cannot use an Auto skill held by a PLT HQ (12.7).
+- L738: no map extension is asked for when the mission map fixes the level of the missing card and that level blocks the LOS anyway (rising ridge line, 5.2.2).
+- L737: a Tank Support Area beside the map (setup key `tank_support`, cards with `support`): its tanks fire only when Activated and called by an unassigned colored smoke (`4.2.1c --tank-target=<card>`), along their own row into one map column, and cease fire in Clean Up. An event can block several firing units at once (`groups`) or the tank support for a turn (`no_tank_support`); a Fall Back event with `near_us` moves only the enemy units on or adjacent to a US-occupied card.
+- L736: a campaign whose mission instructions replenish the whole TO&E sets `"replacement_green": "full"`; the unit key `toe_steps` gives the full size of a unit that started the mission below strength, so `reconstitute` can fill it up.
+- L735: no map extension is asked for behind a card with Smoke or Incoming! on the line of a package: such a card blocks the LOS beyond it at every elevation (5.2.2, 5.4).
+- L734: "Infiltrate towards the closest opposing unit" no longer offers a closest card that has no legal step card (for example a diagonal neighbour in a mission without diagonal movement).
+- L732: setup key `target_marker_names` (per firing unit) adds the name of the counter to every Target marker line.
+- L731: `hq <name>` prints the unit table only for the CO HQ and the PLT HQs, not for Staff.
+- L730: an enemy downhill hand grenade at Close Range (`grenade_downhill`) is booked as a Grenade Attack: a miss places the Grenade Miss Modifier, a hit the Grenade marker.
+- L729: PDF markers follow the edge they lie on (6.3.1): two PDFs that cross the same edge in opposite directions share one double-arrow marker, facing PDFs with a card in between keep two single-arrow markers, and a ceased side is reported for removal.
+- L728: setup key `fm_two_cards` for a fire mission that also hits one adjacent card chosen by the player (`--second=<card>`).
+
 ## 2026-12-08 (fifteenth release)
 Updates from the second mission of Heartbreak Ridge (Attack on Hill 773), played at the table to the end, and from
 the between mission sequence after it.

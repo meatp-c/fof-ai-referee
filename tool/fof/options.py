@@ -36,6 +36,8 @@ KNOWN_OPTIONS = frozenset(
         "--asset",
         "--from",
         "--replacement",  # L725 reconstitute with Green Replacement steps
+        "--second",  # L728 second card of a Napalm Air Strike
+        "--tank-target",  # L737 card the colored smoke marks for the tanks of a Tank Support Area
         "--game",  # step.py only; cli.main refuses it with a hint
         "--battalion",
         "--at",

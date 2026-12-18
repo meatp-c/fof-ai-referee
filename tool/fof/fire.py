@@ -458,9 +458,24 @@ def open_fire(s, prot, only=None):
         candidate = _narrow_targets(s, n, e, candidate)
         if len(candidate) > 1:
             e["target_open"] = candidate
-            prot.append(
-                f'{n}: determine fire target by R# from {", ".join(candidate)}, then fof.py fire "{n}" <card> [6.1.1]'
+            # L743 [RULE 6.3.5 p.43]: one draw per card; the other pending units of the card join the PDF it gives
+            lead = next(
+                m
+                for m, x in s["units"].items()
+                if m == n
+                or (
+                    x["side"] == e["side"]
+                    and x.get("card") == e["card"]
+                    and set(x.get("target_open") or []) & set(candidate)
+                )
             )
+            line = (
+                f'{n}: determine fire target by R# from {", ".join(candidate)}, then fof.py fire "{n}" <card> [6.1.1]'
+                if lead == n
+                else f"{n}: joins the PDF drawn for {lead} if it can fire along it, no draw of its own [6.3.5 p.43]"
+            )
+            if line not in prot:
+                prot.append(line)
             continue
         target, opponent = candidate[0], state.opponent_of_side(e["side"])
         crossfire_before = crossfire(s, target, opponent)
@@ -585,12 +600,11 @@ def pdf_left_behind(s, n, e, origin):
     if others:
         return f"; PDF marker {origin} to {target} stays ({', '.join(others)} still fire{'s' if len(others) == 1 else ''} there)"
     back = [
-        m
-        for m, x in s["units"].items()
-        if x["card"] == target and x["side"] != e["side"] and x.get("target") == origin and is_firing(x)
+        m for m in state.pdf_back(s, origin, target) if s["units"][m]["side"] != e["side"] and is_firing(s["units"][m])
     ]
-    if back and state.pdf_shared(s, origin, target):
-        return f"; PDF {origin} to {target}: turn the marker to the single arrow from {target} ({', '.join(back)} still fire{'s' if len(back) == 1 else ''} at {origin})"
+    if back:
+        near = state.pdf_edge(s, origin, target)[1]
+        return f"; PDF {origin} to {target}: turn the marker to the single arrow from {near} ({', '.join(back)} still fire{'s' if len(back) == 1 else ''} towards {origin})"
     return f"; remove PDF marker {origin} to {target} (nobody else on {origin} fires there)"
 
 
@@ -738,6 +752,8 @@ def classify_los_loss(s, n, e):
     kinds: smoke_lifted (data: former target, still valid?), blocked_between (VOF card), out_of_range (VOF card,
     own units there?), smoke_on_own_card, lost (LosResult), in_view (LosResult: LOS and range fine)."""
     target_card = e.get("target")
+    if e.get("support_fire"):
+        return None  # L737: fire from a Tank Support Area ends in Clean Up with the smoke signal
     if target_card and target_card == e.get("card") and e.get("_smoke_target") and e["card"] in s["cards"]:
         # smoke/Incoming on the own card has lifted: back to the former target if still possible
         if geometry.blocks_los(state.card(s, e["card"]), False, s):

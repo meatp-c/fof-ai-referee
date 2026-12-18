@@ -236,7 +236,7 @@ def place_unit(s, n, e, k, o, prot):
     if o.get("--area") and (s.get("reattempt_setup") or s.get("patrol_mission") or s.get("setup_field")):
         commands.set_area(s, e, options.text_opt(o, "--area", _usage("setup")))
     prot.append(
-        f"{n} {'into the Staging Area' if state.card(s, k).get('staging') else 'on card' if (s.get('patrol_mission') or s.get('setup_field')) else 'on the secured card'} {k}"
+        f"{n} {'into the Tank Support Area' if state.card(s, k).get('support') else 'into the Staging Area' if state.card(s, k).get('staging') else 'on card' if (s.get('patrol_mission') or s.get('setup_field')) else 'on the secured card'} {k}"
         + (f" under {e['area']}" if e["area"] != "open" else "")
     )
 
@@ -747,7 +747,7 @@ def cmd_extend(s, args):
         abs(v["row"] - r) <= 1 and abs(v["column"] - c) <= 1 for v in s["cards"].values() if not v.get("staging")
     ):
         raise rules.Violation("Extension only adjacent to existing cards")
-    columns = [v["column"] for v in s["cards"].values() if not v.get("outside")]
+    columns = [v["column"] for v in s["cards"].values() if not v.get("outside") and not v.get("staging")]  # L744
     outside = r > state.top_row(s) or c < min(columns) or c > max(columns)
     limit = s.get("extend_front_rows")
     if limit is not None and (c < min(columns) or c > max(columns) or r > state.top_row(s) + limit or r < 1):
