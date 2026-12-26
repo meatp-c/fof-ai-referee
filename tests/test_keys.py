@@ -230,6 +230,7 @@ PLACEMENT_WRITERS = {
     ("combat.py", "mortar_team_de"),
     ("campaign.py", "cmd_reconstitute"),
     ("campaign.py", "remove_leaving_units"),
+    ("helicopter.py", "place"),  # passengers: Helicopter Control Card areas and the landing (11.1.4, 11.2.2)
 }
 
 

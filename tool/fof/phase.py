@@ -19,6 +19,7 @@ from . import (
     fire,
     geometry,
     grenades,
+    helicopter,
     migrate,
     rules,
     setup,
@@ -210,7 +211,19 @@ def _enter_enemy_check(s, prot):
                 s["units"][n]["check_open"] = False  # [RULE 3.4.1 p.16] no further check
 
 
+def medevac_staff(s, card_id):
+    """HQ or Staff units on their command side on the card."""
+    return [
+        n
+        for n in state.units_on(s, card_id, "US")
+        if state.is_hq(s["units"][n]) and not state.fire_team_side(s["units"][n])
+    ]
+
+
 def _enter_3_6(s, prot):
+    from . import helicopter
+
+    helicopter.advance(s, prot)  # the planned helicopter assault moves by itself (11.2)
     if any(e.get("vehicle") or e.get("at_weapon") or e.get("panzerfaust") for e in s["units"].values()):
         from . import vehicles
 
@@ -459,6 +472,10 @@ def _leave_3_3_2b(s, prot):
 
 
 def _leave_3_6(s, prot):
+    if s.get("helicopters"):
+        from . import helicopter
+
+        helicopter.check_held(s)
     if s.get("at36"):
         from . import vehicles
 
@@ -591,25 +608,10 @@ def cmd_phase(s, args):
 
 
 def check_capture(s, prot):
-    """3.5.1 / 8.15: enemy Casualties automatically captured (8.15.1); Litter/Paralyzed alone with opponents: note."""
-    for card_id, c in s["cards"].items():
-        if (
-            c.get("casualties_enemy")
-            and not state.units_on(s, card_id, "Enemy")
-            and (not c.get("pc") or state.units_on(s, card_id, "US"))
-            and (
-                not defense.defensive(s) or defense.behind_mlr(s, card_id) or state.units_on(s, card_id, "US")
-            )  # [RULE 3.5.1 p.16] 'Casualties in front of the MLR on unoccupied cards are not captured'
-        ):
-            s["prisoners"] = s.get("prisoners", 0) + c["casualties_enemy"]
-            prot.append(f"{card_id}: {c['casualties_enemy']} enemy Casualties captured, remove marker [8.15.1]")
-            campaign.book_xp(
-                s,
-                c["casualties_enemy"] * (campaign.xp_table(s, "enemy_casualty_step") or 1),
-                f"{c['casualties_enemy']} enemy Casualties captured ({card_id})",
-                prot,
-            )
-            c["casualties_enemy"] = 0
+    """3.5.1 / 8.15: Paralyzed/Litter Teams alone with opponents first, then the enemy Casualties (8.15.1).
+    L793 the Casualties come last (order of 3.5.1, K34), so steps converted by captors who take no prisoners
+    are captured in the same segment."""
+    for card_id in s["cards"]:
         for n in state.units_on(s, card_id):
             e = s["units"][n]
             # K33: "alone" also when the other same-side units on the card are only Paralyzed/Litter Teams
@@ -641,6 +643,24 @@ def check_capture(s, prot):
                         prot.append(
                             f"{card_id}: {n} ({e['type']}, {e['side']}) is captured: one guard step with VOF value goes along (both Removed from Play); enemies take no prisoners, US team then becomes a Casualty. Afterwards fof.py enemy/order to correct [8.15]"
                         )
+    for card_id, c in s["cards"].items():
+        if (
+            c.get("casualties_enemy")
+            and not state.units_on(s, card_id, "Enemy")
+            and (not c.get("pc") or state.units_on(s, card_id, "US"))
+            and (
+                not defense.defensive(s) or defense.behind_mlr(s, card_id) or state.units_on(s, card_id, "US")
+            )  # [RULE 3.5.1 p.16] 'Casualties in front of the MLR on unoccupied cards are not captured'
+        ):
+            s["prisoners"] = s.get("prisoners", 0) + c["casualties_enemy"]
+            prot.append(f"{card_id}: {c['casualties_enemy']} enemy Casualties captured, remove marker [8.15.1]")
+            campaign.book_xp(
+                s,
+                c["casualties_enemy"] * campaign.captured_points(s),
+                f"{c['casualties_enemy']} enemy Casualties captured ({card_id})",
+                prot,
+            )
+            c["casualties_enemy"] = 0
 
 
 def prisoner_source(s):
@@ -678,16 +698,26 @@ def must_retreat(s, e):
 
 def retreat_cards(s, e):
     """[RULE 3.5.2 p.16] One card towards the own edge: first cards without VOF, then the best Cover & Concealment
-    value (terrain C&C plus the best free Cover marker, K34). Returns the ties."""
+    value (terrain C&C plus the best free Cover marker, K34). Returns the ties. On a map without a Staging Area
+    (helicopter assault) there is no own edge: US teams head for the Landing Zone (3.5.2 with 11.1.3), i.e. to an adjacent
+    card closer to the Landing Zone (L801); a team on the Landing Zone itself and the enemy take any adjacent card
+    by the same two priorities (own reading, K113)."""
     cur = state.card(s, e["card"])
     step = -1 if e["side"] == "US" else 1
     cands = [
         k
         for k, c in s["cards"].items()
-        if c["row"] == cur["row"] + step
+        if (c["row"] == cur["row"] + step or (s.get("no_staging") and k != e["card"] and not c.get("staging")))
         and geometry.step_ok(s, e["card"], k)
         and not (e["side"] == "US" and c.get("outside"))
     ]
+    if s.get("no_staging"):  # never onto a card the opponent holds
+        other = {x["card"] for x in s["units"].values() if x["side"] != e["side"]}
+        cands = [k for k in cands if k not in other]
+        lz = helicopter.lz_card(s) if e["side"] == "US" else None
+        if lz in s["cards"] and e["card"] != lz:
+            here = geometry.distance(s, e["card"], lz)
+            cands = [k for k in cands if geometry.distance(s, k, lz) < here]
     if not cands:
         return []
     free = [k for k in cands if not fire.vof_against(s, k, e["side"])] or cands
@@ -888,6 +918,7 @@ def cmd_end_turn(s, args):
     # e.g. mortars after removing Exposed [FM1 p.44]
     fire.open_fire(s, prot)
     reset_commands(s, prot)
+    events.progress_end(s, prot)
     if end_of_mission(s, prot):
         return
     s["turn"] += 1
@@ -939,6 +970,7 @@ def clean_up_units(s, prot):
             prot.append(f"{n}: remove Concentrated Fire")
         if e.get("grenade"):
             e["grenade"] = []
+            e.pop("grenade_crest", None)
             prot.append(f"{n}: remove Grenade VOF")
         if e.pop("grenade_critical", None):
             prot.append(f"{n}: remove Critical Hit Grenade marker [7.10.3]")
@@ -971,7 +1003,10 @@ def clean_up_cards(s, prot):
         # L713 [Heartbreak Ridge p.12 'Evacuate casualties to any card in the Staging Area or set a CCP Tactical
         # Control on the map during play']
         at_staging = bool(s.get("evacuate_staging") and c.get("staging"))
-        if (s.get("ccp") == card_id or at_staging) and c.get("casualties"):
+        if s.get("medevac") and s.get("ccp") == card_id and c.get("casualties") and not medevac_staff(s, card_id):
+            # [RULE 5.1.7 p.33] a MEDEVAC LZ evacuates only with an HQ or Staff unit on the card
+            prot.append(f"{card_id}: {c['casualties']} casualties wait on the MEDEVAC LZ, no HQ or Staff unit there")
+        elif (s.get("ccp") == card_id or at_staging) and c.get("casualties"):
             s["evacuated"] = s.get("evacuated", 0) + c["casualties"]
             prot.append(
                 f"{card_id}: {c['casualties']} casualties evacuated "

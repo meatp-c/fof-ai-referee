@@ -339,7 +339,8 @@ DEFAULT_OPTIONS = {
     ),
     "U46_weaker_vof_marker_stays": (
         False,
-        "table convention, not a rule: a weaker VOF marker stays next to the stronger one while its source fires (V49)",
+        "table convention, not a rule: a weaker VOF marker stays next to the stronger one while its source fires (V49); "
+        "the Point Blank markers stay beneath a whole-card VOF as well (L747)",
     ),
     "U29_one_target_marker_he_wp": (
         True,

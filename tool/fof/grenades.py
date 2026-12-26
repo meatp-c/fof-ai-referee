@@ -30,6 +30,10 @@ def grenade_back_note(s, thrower, target, success, name=None):
             f"{who}: no response throw from the {cv['type']} (no Point Blank attack from inside) [5.3.2, 7.10.5, K31]"
         )
     if target["type"] not in ("Paralyzed Team", "Litter Team", "Fire Team", "Assault Team"):
+        # L751 [RULE 7.10.1 p.54] only a unit with a printed VOF rating can attempt a Grenade Attack, so an HQ, Staff
+        # or FO without a VOF makes no response throw either [7.10.5]
+        if target.get("vof_rating") in (None, "", "None"):
+            return f"{who}: no response throw, no printed VOF rating [7.10.1, 7.10.5]"
         return f"{who}: free response throw at the attacker (Good Order, same card) [7.10.5]"
     if target.get("vof_rating") and success:
         return f"{who} (unpinned LAT with VOF): free response throw at the attacker [7.10.5]"
@@ -74,7 +78,13 @@ def open_grenade_response(s, name, e):
     )
 
 
-def apply_grenade(s, target_unit_name, value, critical, prot, rule):
+def note_crest(s, from_card, g, markers):
+    """L746: count the Grenade markers that reached the unit g across the crest (Heartbreak Ridge M5 p.34)."""
+    if from_card and geometry.crest_crossed(s, from_card, g["card"]):
+        g["grenade_crest"] = g.get("grenade_crest", 0) + markers
+
+
+def apply_grenade(s, target_unit_name, value, critical, prot, rule, from_card=None):
     """[RULE 7.10.1 p.54, 7.10.3 p.55] Grenade VOF on one unit out of cover or on the whole stack under its Cover
     marker; a Critical Hit under cover removes the cover benefit (combined marker, E61), out of cover it is a second
     Grenade VOF marker. one loop for the order and the free response. Returns (stack, under_cover)."""
@@ -88,13 +98,14 @@ def apply_grenade(s, target_unit_name, value, critical, prot, rule):
             g["grenade_critical"] = True
         elif critical:
             g["grenade"].append(value)
+        note_crest(s, from_card, g, 2 if critical and not under else 1)
     where = f" (stack under {f['area']})" if under else ""
     prot.append(f"Grenade VOF {value} on {', '.join(stack)}{where} (cumulative) [{rule}]")
     if critical:
         prot.append(
-            f"Critical Hit: use the combined Grenade/Critical Hit marker instead of the plain Grenade VOF marker (E61); the stack loses the benefit of cover {f['area']} in Combat Effects [7.10.3 p.55]"
+            f"Critical Hit: the CRITICAL HIT! marker instead of the plain Grenade! marker; the stack loses the benefit of cover {f['area']} in Combat Effects [7.10.3 p.55]"
             if under
-            else f"Critical Hit: a second Grenade VOF marker on {target_unit_name} (both count) [7.10.3 p.55]"
+            else f"Critical Hit: the CRITICAL HIT! marker and one Grenade! marker on {target_unit_name} (two Grenade VOF, both count) [7.10.3 p.55]"
         )
     return stack, under
 
@@ -155,6 +166,7 @@ def grenade_expires(s, e, name, prot):
         ]
         e["grenade"] = []
         e.pop("grenade_critical", None)
+        e.pop("grenade_crest", None)
         if rest:
             # K32: the target was the stack; while part of it stays, the Grenade marker stays with it, no Grenade Miss
             prot.append(
@@ -317,16 +329,33 @@ def downhill_hand_grenade(s, e, target_card, o=None):
     return weapon == "hand" or (not own_ranged and weapon in ("", "hand"))
 
 
+def _target_card(s, e, o):
+    """--target, else the card of the enemy unit named with --unit (L759: the legality is checked for that card
+    before the draw prompt), else the unit's own card."""
+    aim = o.get("--unit")
+    other = s["units"].get(aim) if isinstance(aim, str) else None
+    if "--target" not in o and other and other["side"] != e["side"] and other.get("card") in s["cards"]:
+        o["--target"] = other["card"]
+    return o.get("--target", e["card"])
+
+
 def is_ranged(s, e, o):
     """A Grenade Attack onto another card with a weapon (Jam possible, 7.12); downhill hand grenades are not (K85)."""
-    target_card = o.get("--target", e["card"])
+    target_card = _target_card(s, e, o)
     return target_card != e["card"] and not downhill_hand_grenade(s, e, target_card, o)
+
+
+def grenade_launcher(e):
+    """[RULE 7.7 p.54] A rifle squad of the Vietnam era with a G! rating carries grenade launchers: range Close
+    (the adjacent card), no Jam, no ammunition to track, and it may fire from under Building, Bunker, Cave or Pillbox
+    cover."""
+    return bool(e.get("grenade_launcher")) and e.get("type") in ("Squad", "Fire Team") and not state.fire_team_side(e)
 
 
 def check_grenade(s, recipient, target_name, o):
     """7.10.1: legality of a Grenade Attack (before the card draw and when booking); returns the target card.
     Campaign: Rifle Grenade (7.6), Mortar Team (7.3), ammo."""
-    target_card = o.get("--target", recipient["card"])
+    target_card = _target_card(s, recipient, o)
     state.card(s, target_card)
     if downhill_hand_grenade(s, recipient, target_card, o):
         if recipient["type"] in ("Litter Team", "Paralyzed Team"):
@@ -334,8 +363,12 @@ def check_grenade(s, recipient, target_name, o):
     elif target_card != recipient["card"]:
         # the G! rating of the side the counter shows (a G!/A team on its S Fire Team side is not G!)
         g_ranged = not state.fire_team_side(recipient) and (
-            fire.current_vof_rating(recipient, False) == "G" or recipient.get("grenade_ranged")
+            fire.current_vof_rating(recipient, False) == "G"
+            or recipient.get("grenade_ranged")
+            or grenade_launcher(recipient)
         )
+        if grenade_launcher(recipient) and geometry.distance(s, recipient["card"], target_card) > 1:
+            raise rules.Violation("Grenade Launchers are limited to Close Range (adjacent card) [RULE 7.7 p.54]")
         rg = state.is_campaign(s) and "Rifle Grenade" in recipient.get("assets", []) and not g_ranged
         if not g_ranged and not rg:
             raise rules.Violation("Grenade Attack without G! rating only Point Blank (own card) [RULE 7.10.1 p.54]")
@@ -401,8 +434,9 @@ def order_grenade_attack(s, ctx):
         # [RULE 7.10.1 p.54] "Direct a Grenade Attack at one specific unit out of cover or a stack of units under a Cover marker"
         value = options.int_opt(ctx.o, "--value", "Grenade VOF value", rules.GRENADE_VOF_DEFAULT)
         stack, _under = apply_grenade(
-            s, target_unit_name, value, ctx.o.get("--critical") == "yes", ctx.prot, "7.10.1, 7.10.6"
-        )
+            s, target_unit_name, value, ctx.o.get("--critical") == "yes", ctx.prot, "7.10.1, 7.10.6",
+            from_card=ctx.recipient["card"],
+        )  # fmt: skip
         grenade_back_notes(s, ctx.recipient, stack, True, ctx.prot)
     else:
         ctx.prot.append(place_grenade_miss(s, target_card))

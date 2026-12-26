@@ -8,6 +8,7 @@ import shlex
 import sys
 
 from . import (
+    __version__,
     briefing,
     messages,
     migrate,
@@ -39,6 +40,7 @@ COMMANDS = [
     ("status", None, "status", "board briefing (also written to <game>/BRIEFING.md)"),
     ("check", None, "check", "consistency check of the game state (CHECKSTAMP line)"),
     ("help", None, "help [<command>]", "list the commands or show one command's usage"),
+    ("version", None, "version", "version of the engine (CHANGELOG.md lists the changes)"),
     ("rule", None, "rule <no>", "rule text from your own rule index (build_rules_index.py)"),
     ("search", None, "search <term>", "search the rule texts"),
     ("options", "setup.cmd_options", "options", "open rules questions (Ux) and the chosen reading"),
@@ -48,6 +50,12 @@ COMMANDS = [
         "setup.cmd_sequence",
         "sequence <item,item,..> [<R#> ..] [--draw]",
         "random order from R# draws (column of the list length, then one lower each), noted in the log",
+    ),
+    (
+        "draw",
+        "deck.cmd_draw",
+        "draw <n> [--r=<column>] [--ncm=<column>] [--hit=yes] [--for=<text>]",
+        "Action cards from the virtual deck with discard pile and reshuffle card (2.2.3), noted in the log",
     ),
     (
         "names",
@@ -71,7 +79,7 @@ COMMANDS = [
     (
         "objective",
         "setup.cmd_objective",
-        "objective primary|secondary|ap|ccp|cop <card> | objective route <1-4> <card> | objective concentration <card> <fire asset> | objective phaseline <n> <row> | objective fortify <card> foxholes|deepbunker | objective fpf <card> <fire asset> | objective foxholes <card> <n>",
+        "objective primary|secondary|ap|ccp|cop <card> | objective route <1-4> <card> | objective concentration <card> <fire asset> | objective phaseline <n> <row> | objective fortify <card> foxholes|deepbunker | objective fpf <card> <fire asset> | objective foxholes <card> <n> | objective bunker <card> <card it faces>",
         "Tactical Controls (2.4.1)",
     ),
     (
@@ -181,7 +189,7 @@ COMMANDS = [
     (
         "enemyaction",
         "enemy.cmd_enemy_action",
-        'enemyaction <enemy> "<result>" [--target=K] [--success=yes|no] [--unit=<target>]',
+        'enemyaction <enemy> "<result>" [--target=K|off-map] [--away=<US card>] [--success=yes|no] [--unit=<target>]',
         "carry out one enemy activity result",
     ),
     (
@@ -256,14 +264,21 @@ COMMANDS = [
     (
         "reconstitute",
         "campaign.cmd_reconstitute",
-        "reconstitute <unit> --from=<LAT,..> [--replacement=n] [--experience=..]",
+        "reconstitute <unit> --from=<LAT,..> [--replacement=n] [--veteran=n] [--experience=..]",
         "reconstitute a unit from LATs between missions",
     ),
     (
         "campaign",
         "campaign.cmd_campaign",
-        "campaign | campaign between | campaign company [--out=<file>] [--md=<file>]",
+        "campaign | campaign between | campaign rotate <unit> [--replacement=1] | campaign company [--out=<file>] [--md=<file>]",
         "Mission Log (2.3.1); the Between Mission Sequence and the company for the next mission (12.2)",
+    ),
+    (
+        "heli",
+        "helicopter.cmd_heli",
+        "heli [status] | load <unit> <helicopter> | unload <unit> | leave <unit> | detach <squad> [--team=assault|fire]"
+        " | depart <flight> <turn> | loiter <flight> | abort <flight> | land <flight>",
+        "transport helicopters and the planned helicopter assault (11.1, 11.2)",
     ),
     (
         "vehicle",
@@ -472,6 +487,8 @@ def _dispatch(argv):
         check_min_args(cmd, args)
         if cmd == "help":
             return cmd_help(args)
+        if cmd == "version":
+            return print(f"fof-ai-referee {__version__}")
         if cmd == "new":
             return cmd_new(args)
         if cmd == "rule":

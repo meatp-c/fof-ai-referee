@@ -80,3 +80,14 @@ def test_status_lists_dropped_assets(board):
     card_id = next(iter(board["cards"]))
     board["cards"][card_id]["assets_ground"] = ["Rifle Grenade", "HC Smoke"]
     assert "lying here: Rifle Grenade, HC Smoke" in briefing.card_markers(board, card_id, board["cards"][card_id])
+
+
+def test_l802_version_command_prints_the_engine_version(capsys):
+    import re
+
+    import fof
+    from fof import cli
+
+    cli.main(["version"])
+    out = capsys.readouterr().out.strip()
+    assert out == f"fof-ai-referee {fof.__version__}" and re.fullmatch(r"\d+\.\d+\.\d+", fof.__version__)

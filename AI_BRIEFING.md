@@ -58,6 +58,8 @@ VOF, PDF, Crossfire and Activity Level are derived by the tool from the units' f
 - A bare number is a value the player read off the card (random number, helmet number, small number).
 - `:NN` is the **number of the Action card**. The AI looks up the value itself in the player's action card archive
   (`data/action_cards.json`, transcribed by the player; field `random` holds the R# columns "2".."12").
+- If the player asks the AI to draw for him: `python3 tool/fof.py draw <n> [--r=<column>] [--ncm=<column>] [--hit=yes]`
+  draws from a virtual deck built from that archive (draw pile, discard pile, reshuffle card). Draw only on request.
 - Always name the random number column when asking: "draw a card, R10" (or R8, R5, R2 ...).
 - Combat Effects: ask **card by card**, and on each card only one group of units with the same NCM.
 - When a unit moves onto a card that already has a cover marker, ask "under cover or open?" unless the player said it.

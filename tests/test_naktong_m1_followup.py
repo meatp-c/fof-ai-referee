@@ -125,11 +125,11 @@ def test_marker_changes_name_a_vof_that_goes_beneath_the_top_marker(board):
 def test_fall_back_names_the_priority_card(board, quiet, monkeypatch):
     """8.6.3 p.66: one card left by the priorities is taken without --target; a tie asks for R# among the tied cards."""
     board["units"]["G"] = e = unit("21", side="Enemy")
-    monkeypatch.setattr(enemy, "fall_back_candidates", lambda s, e: ["31", "32"])
+    monkeypatch.setattr(enemy, "fall_back_candidates", lambda s, e, positions=None: ["31", "32"])
     ctx = enemy.EnemyActionCtx(a="fall back", action="Fall Back", e=e, n="G", o={})
     with pytest.raises(rules.Violation, match="tie between 31, 32, draw R# column 2"):
         enemy._enemy_fall_back(board, ctx)
-    monkeypatch.setattr(enemy, "fall_back_candidates", lambda s, e: ["31"])
+    monkeypatch.setattr(enemy, "fall_back_candidates", lambda s, e, positions=None: ["31"])
     enemy._enemy_fall_back(board, ctx)
     assert e["card"] == "31"
 

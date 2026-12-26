@@ -130,7 +130,7 @@ def test_sequence_asks_for_the_right_number_of_draws_and_checks_the_columns(boar
     assert not board["protocol"]
 
 
-def test_sequence_draw_uses_the_full_deck_and_two_cards_above_twelve(monkeypatch):
+def test_sequence_draw_reads_one_card_per_column_and_two_cards_above_twelve(monkeypatch):
     from fof import setup
 
     cards = {str(n): {"random": {str(c): 1 + (n + c) % c for c in range(2, 13)}} for n in range(1, 6)}
@@ -143,11 +143,12 @@ def test_sequence_draw_uses_the_full_deck_and_two_cards_above_twelve(monkeypatch
             self.i += 1
             return seq[self.i % len(seq)]
 
+    numbers, rng = sorted(cards), Rng()
     drawn = []
-    v = setup._random_column(cards, Rng(), 5, drawn)
+    v = setup._random_column(cards, lambda: rng.choice(numbers), 5, drawn)
     assert 1 <= v <= 5 and len(drawn) == 1 and drawn[0].endswith("R5")
     drawn = []
-    v = setup._random_column(cards, Rng(), 13, drawn)
+    v = setup._random_column(cards, lambda: rng.choice(numbers), 13, drawn)
     assert 1 <= v <= 13 and all("R7 + #" in d for d in drawn)
 
 
@@ -231,3 +232,34 @@ def test_company_record_and_apply_company(ended, tmp_path, capsys):
     assert nxt["units"]["1/1"]["steps"] == 1 and nxt["units"]["CO XO"]["experience"] == "Green"
     assert nxt["units"]["1st PLT HQ"]["skills"] == ["Extra Draw"] and "skills" not in nxt["units"]["CO XO"]
     assert any("2/1 not on the roster" in x for x in notes)
+
+
+def test_l797_l798_rotation_before_reconstitution_and_the_green_plt_hq(ended):
+    import pytest
+
+    from fof import campaign, rules
+
+    ended["campaign"]["veteran_steps_removed"] = 2
+    ended["units"]["1/1"].update(steps=3, experience="Line", step_levels=["Veteran", "Green", "Green"])
+    campaign.cmd_campaign(ended, ["between"])
+    assert "step_levels" not in ended["units"]["1/1"]  # the pool mix of the setup ends with the mission (12.4)
+    with pytest.raises(rules.Violation, match="not a Veteran unit"):
+        campaign.cmd_campaign(ended, ["rotate", "1/1"])
+    campaign.cmd_campaign(ended, ["rotate", "1st PLT HQ"])
+    assert "1st PLT HQ" not in ended["units"] and ended["veteran_steps_rotated"] == 1
+    campaign.cmd_reconstitute(ended, ["1st PLT HQ", "--from=P 13"])
+    with pytest.raises(rules.Violation, match="not a Line or Veteran PLT HQ"):
+        campaign.cmd_campaign(ended, ["rotate", "1st PLT HQ", "--replacement=1"])
+    ended["units"]["1st PLT HQ"]["experience"] = "Line"
+    campaign.cmd_campaign(ended, ["rotate", "1st PLT HQ", "--replacement=1"])
+    assert ended["units"]["1st PLT HQ"]["experience"] == "Green" and ended["plt_hq_replaced"] == "1st PLT HQ"
+
+
+def test_l799_a_unit_rebuilt_from_replacements_alone_joins_the_co_hq_without_a_staging_area(ended):
+    from fof import campaign
+
+    del ended["cards"]["S1"]
+    ended["units"]["CO HQ"] = unit("22", vof=None, type="HQ", level="CO", steps=1)
+    campaign.cmd_campaign(ended, ["between"])
+    campaign.cmd_reconstitute(ended, ["CO XO", "--replacement=1"])
+    assert ended["units"]["CO XO"]["card"] == "22"

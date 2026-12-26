@@ -234,7 +234,8 @@ def pc_options(s, card_id):
                         rows.append(f"    {uname}, Point Blank: card {card_id}")
                     continue
                 uu = dict(u, place=variant)
-                hi = 3 if _is_spotter(uu) else range_of(uu)
+                group = next((x for x in [all_units, *options_] if any(y is u for y in x)), [])
+                hi = 3 if _is_spotter(uu) else max(range_of(uu), group_range(group, u) if variant == "max" else 0)
                 label = f"{uname}, {PLACE_WORD.get(variant, 'Max LOS')}: " if len(kinds) > 1 or place_ == "r" else ""
                 for d in dirs:
                     cands, missing, reasons = _scan_direction(s, uu, card_id, d, hi, pk)
@@ -488,13 +489,33 @@ def place_series_unit(s, u, type_name, place, card_id, package, pk, pc_old, prot
         + (f" under {cid}" if cid else " without cover")
         + (", Spotted" if e["spotted"] else ", place an Unspotted marker")
     )
-    e["target"] = card_id
+    tc = tunnel_target(s, e, place, card_id)
+    e["target"] = tc
     prot.append(
-        f"{fname} opens fire on {card_id}"
-        + ("" if place == card_id else f", PDF from {place} to {card_id}" + fire.pdf_note(s, place, card_id, fname))
+        f"{fname} opens fire on {tc}"
+        + ("" if place == tc else f", PDF from {place} to {tc}" + fire.pdf_note(s, place, tc, fname))
+        + (TUNNEL_NOTE if tc != card_id else "")
         + " [8.4.3]"
     )
     return fname
+
+
+TUNNEL_NOTE = " (Tunnels: it fires at the units on its own card, not at the triggering card, CSR 5)"
+
+
+def tunnel_target(s, e, place, card_id):
+    """[Vietnam CSR 5 p.14] Tunnels: enemy units may appear on a card held by US units other than the ones that
+    triggered them, and then open fire on that card. Units that cannot fire at Point Blank (in a Bunker, mortars) keep
+    the triggering card."""
+    if (
+        s.get("tunnels")
+        and place != card_id
+        and state.units_on(s, place, "US")
+        and not e.get("no_point_blank")
+        and not state.is_mortar(e)
+    ):
+        return place
+    return card_id
 
 
 def contact_tail(s, new_units, prot, pdf_needs_vof=True):
@@ -759,7 +780,20 @@ def cmd_pc_campaign(s, args):
     return False
 
 
-DIRECTION = {"Front": (1, 0), "Left Front": (1, -1), "Right Front": (1, 1), "Left": (1, -1), "Right": (1, 1)}
+# (row step, column step) seen from the player [RULE 8.4.2 p.63: Front = one row up the map]; the
+# side and rear directions belong to maps the enemy surrounds (Vietnam 'Unit Placement' tables, R# column 8)
+DIRECTION = {
+    "Front": (1, 0),
+    "Left Front": (1, -1),
+    "Right Front": (1, 1),
+    "Left": (1, -1),
+    "Right": (1, 1),
+    "Right Side": (0, 1),
+    "Right Rear": (-1, 1),
+    "Rear": (-1, 0),
+    "Left Rear": (-1, -1),
+    "Left Side": (0, -1),
+}
 
 
 def check_placement(s, u, k, card_id, pk):
@@ -773,7 +807,7 @@ def check_placement(s, u, k, card_id, pk):
             return f"{k}: vehicles may not enter this terrain (NO), no vehicle placed there [5.2.4]"
     without_pb = (u.get("cover") in rules.STRUCTURES) or state.is_mortar(u)
     no_pdf = u.get("place") == "max_los" or not pk.get("place_vof", True) or not u.get("vof_rating")
-    if k != card_id and state.units_on(s, k, "US") and not without_pb and not no_pdf:
+    if k != card_id and state.units_on(s, k, "US") and not without_pb and not no_pdf and not s.get("tunnels"):
         return (
             f"{k}: friendly units there (8.4.3)"  # only units that place a PDF (8.4.3 example 2: Spotter with US units)
         )
@@ -800,6 +834,21 @@ def range_of(u):
         return 3  # [RULE 8.4.3 p.63] Spotter/Patrol: Max LOS up to Very Long
     r = u.get("range") or "V"
     return rules.RANGE_CARDS.get(r.split("-")[-1], 3)
+
+
+def group_range(units, u):
+    """L748 (K100) Max LOS/Range of a unit and the armed units placed on its card with it ('+' in the package list):
+    the longest weapon range of the group counts, the rest waits until the target is in its own range."""
+    hi = range_of(u)
+    i = next((j for j, x in enumerate(units) if x is u), None)
+    if i is None or u.get("place") != "max":
+        return hi
+    for x in units[i + 1 :]:
+        if x.get("place") != "with_previous":
+            break
+        if x.get("vof_rating"):
+            hi = max(hi, range_of(x))
+    return hi
 
 
 def building_table_ref(s, place):
@@ -844,6 +893,7 @@ def _building_table_cover(s, u, place, pk, o, building_list, cover_type, cover_v
         raise rules.Violation(
             f"{t} in cover on {state.card(s, place)['terrain']}: R# column {col} on the building table, --building=<R#>[,..] [{ref}]"
         )
+    ref = building_table_ref(s, place)[1]
     building_type, building_value, upper_ = building_cover(s, place, building_list.pop(0), o.get("--building-value"))
     no_fire = u.get("mortar") and pk.get("place_vof", True) and building_type in MORTAR_NO_FIRE_COVER
     if building_value >= cover_value and no_fire:
@@ -853,11 +903,11 @@ def _building_table_cover(s, u, place, pk, o, building_list, cover_type, cover_v
             f"Building table gives {building_type} (+{building_value}), but a mortar may not fire from it (7.3.1): stays in {u['cover']} (8.4.3, E87)"
         )
         gid = commands.new_cover_marker(s, place, building_type, building_value)
-        prot.append(f"{building_type} marker {gid} (+{building_value}) stays empty on {place} [CSR 8 p.15]")
+        prot.append(f"{building_type} marker {gid} (+{building_value}) stays empty on {place} [{ref}]")
     elif building_value >= cover_value:
         cover_type, cover_value = building_type, building_value
         prot.append(
-            f"Building cover {building_type} (+{building_value}) instead of {u['cover']} [CSR 8 p.15]"
+            f"Building cover {building_type} (+{building_value}) instead of {u['cover']} [{ref}]"
             + (
                 " (Upper Story/Church Tower for Sniper/Spotter)"
                 if upper_ and u["type"] in ("Sniper", "Spotter")
@@ -964,6 +1014,8 @@ def package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot):
         "panzerfaust",
         "vehicle",  # enemy tank (Naktong M1 package 10)
         "ambush",
+        "asset_weapon",  # B40/RPG shots (Vietnam packages)
+        "lat_vof",
     ):
         if u.get(f) is not None:
             e[f] = copy.deepcopy(u[f])
@@ -1076,15 +1128,49 @@ def package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
         else:
             c["grenade_miss"] = True
             prot.append(f"{fname}: PDF to {card_id}, Grenade Miss (-1) on {card_id} [7.10.4]")
-    elif e.get("vof_rating"):
-        e["target"] = card_id
+    elif e.get("vof_rating") and place != card_id and not geometry.in_range(s, e, card_id):
+        # L748 (K100): placed by the longer range of a unit on its card; it opens fire once a target is in its range
         prot.append(
-            f"{fname} opens fire on {card_id}"
-            + ("" if place == card_id else f", PDF from {place} to {card_id}" + fire.pdf_note(s, place, card_id, fname))
+            f"{fname} does not open fire yet: {card_id} is beyond its range ({e.get('range')}); it opens fire when "
+            f"a target comes into its range [6.1.1 p.39]"
+        )
+    elif e.get("vof_rating"):
+        tc = tunnel_target(s, e, place, card_id)
+        e["target"] = tc
+        prot.append(
+            f"{fname} opens fire on {tc}"
+            + ("" if place == tc else f", PDF from {place} to {tc}" + fire.pdf_note(s, place, tc, fname))
             + (" (Small Arms on the card, Sniper VOF -3 on one target in 3.7.4)" if enemy.is_sniper(e) else "")
+            + (TUNNEL_NOTE if tc != card_id else "")
             + " [8.4.3]"
         )
+        if (e.get("grenade_ranged") or e.get("grenade_launcher")) and geometry.adjacent(s, place, tc):
+            _launcher_opening_attack(s, e, fname, tc, o, c, trigger, prot)
     return True
+
+
+def _launcher_opening_attack(s, e, fname, card_id, o, c, trigger, prot):
+    """L779 [RULE 8.4.3 p.63, 7.7 p.53] A squad with a grenade launcher that is placed at Close Range opens with its
+    Basic VOF and attempts a Grenade Attack as well. The launcher needs no ammunition and does not jam."""
+    g = o.get("--grenade")
+    if g not in ("yes", "no"):
+        n_cards = max(1, 2 + {"Green": -1, "Veteran": 1}.get(e.get("experience"), 0))  # 4.2 base 2 +/- experience
+        raise rules.Violation(
+            f"{fname} (grenade launcher, Close Range) also attempts a Grenade Attack on {card_id}: draw {n_cards} "
+            f"cards (base 2, experience {e.get('experience')}), Grenade symbol; --grenade=yes|no [--unit=<target>] "
+            "[--critical=yes] [8.4.3 p.63, 7.7 p.53]"
+        )
+    if g == "yes":
+        target_unit_name = o.get("--unit") or (trigger[0] if len(trigger) == 1 else None)
+        if not target_unit_name:
+            raise rules.Violation(
+                "--unit=<target of the Grenade Attack> (stack under cover or random unit without cover)"
+            )
+        target_unit = enemy.grenade_target_check(s, card_id, target_unit_name, e)
+        enemy._apply_grenade_hit(s, types.SimpleNamespace(o=o, n=fname, e=e, prot=prot), target_unit_name, target_unit)
+    else:
+        c["grenade_miss"] = True
+        prot.append(f"{fname}: Grenade Miss (-1) on {card_id} [7.10.4]")
 
 
 def spot_mixed_card(s, side, card, prot):
@@ -1136,12 +1222,17 @@ def contact_place_units(s, c, units, card_id, o, package, pk, places, prot, trig
     """Part of pc_contact_campaign (extracted)."""
     new_units, cid_before, names = [], {}, []
     building_list = options.list_option(o, "--building")
+    drawn = cup_draw(s, units, o)
     for idx, (u, place) in enumerate(zip(units, places)):
         t = u["type_name"]
         cid = package_cover(s, u, idx, place, card_id, pk, o, building_list, cid_before, prot)
         cid_before[idx] = cid
         e = package_unit(s, u, c, place, card_id, package, pk, cid, var, o, prot)
         fname = commands.new_name(s, t, reuse_removed=True)
+        if idx in drawn:
+            fname = drawn[idx]["name"]
+            e.update({k: v for k, v in drawn[idx].items() if k != "name"})
+            prot.append(f"{fname} drawn from the cup [mission, Enemy]")
         s["units"][fname] = e
         names.append(fname)
         if u.get("mounted") and idx:
@@ -1159,6 +1250,25 @@ def contact_place_units(s, c, units, card_id, o, package, pk, places, prot, trig
         if package_open_fire(s, e, fname, place, card_id, pk, o, c, trigger, prot):
             new_units.append(fname)
     return new_units
+
+
+def cup_draw(s, units, o):
+    """[Vietnam M1 p.16] The nine VC 3-step squads sit in a cup and each placed squad is drawn from it at random.
+    The counters differ (S, A/S, S G!), so the drawn numbers come with --cup, in the order of the package.
+    Returns {index of the package unit: counter record}."""
+    cup = s.get("squad_cup")
+    idxs = [i for i, u in enumerate(units) if cup and u["type_name"] == cup["type"]]
+    if not idxs:
+        return {}
+    free = {k: v for k, v in cup["counters"].items() if v["name"] not in s["units"]}
+    picks = options.list_option(o, "--cup")
+    if len(picks) != len(idxs) or len(set(picks)) != len(picks) or any(p not in free for p in picks):
+        raise rules.Violation(
+            f"Draw {len(idxs)} {cup['type']} counter{'s' if len(idxs) > 1 else ''} from the cup (in it: "
+            + ", ".join(v["name"] for v in free.values())
+            + ") and repeat with --cup=<no>[,<no>] in the order of the package [mission, Enemy]"
+        )
+    return {i: cup["counters"][p] for i, p in zip(idxs, picks)}
 
 
 def contact_place_markers(s, c, card_id, o, pk, prot, var):
@@ -1467,12 +1577,12 @@ def contact_choose_places(s, own, units, card_id, o, pk, places, place_list, pro
             direction_list.append(only[0])
         if j >= len(direction_list):
             raise rules.Violation(
-                f"Direction per unit on its own card by R# column {rt.get('column', 8)} ({', '.join(f'{b} {v}' for b, v in rt.items() if b != 'column')}): --direction=Front|Left|Right[,..] [8.4.2 p.63]"
+                f"Direction per unit on its own card by R# column {rt.get('column', 8)} ({', '.join(f'{b} {v}' for b, v in rt.items() if b != 'column')}): --direction={'<name from the list>' if len(rt) > 6 else 'Front|Left|Right'}[,..] [8.4.2 p.63]"
             )
         dir_name = direction_list[j]
         if dir_name not in DIRECTION:
-            raise rules.Violation("Direction Front | Left | Right")
-        hi = 3 if _is_spotter(u) else range_of(u)
+            raise rules.Violation("Direction " + " | ".join(d for d in DIRECTION if d not in ("Left", "Right")))
+        hi = 3 if _is_spotter(u) else group_range(units, u)
         if place_list and j < len(place_list):
             k = place_list[j]
             if _given_place(s, u, k, card_id, dir_name, hi):
@@ -1731,7 +1841,16 @@ def pc_contact_campaign(s, card_id, package, pk, o):
             units = [u for u in units if not u.get("spotter")]
             prot.append(f"Row {c['row']}: no Spotter, a single fire mission only [mission package table]")
     package_counter_types(s, package, o, units, prot)
-    places = package_places(s, units, card_id, o, pk, prot)
+    try:
+        places = package_places(s, units, card_id, o, pk, prot)
+    except rules.Violation as v:
+        if pk.get("fallback_package"):
+            # e.g. Vietnam package 7, which becomes package 8 without two free Close Range cards
+            raise rules.Violation(
+                f"{v}; if {pk.get('fallback_if') or 'this package cannot be placed'}: play it as package "
+                f"{pk['fallback_package']} (pc contact {card_id} {pk['fallback_package']}) [mission package table]"
+            ) from None
+        raise
     # ---- markers (Mines, Incoming) onto the trigger card
     contact_place_markers(s, c, card_id, o, pk, prot, var)
     # ---- place units

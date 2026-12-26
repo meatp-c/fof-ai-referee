@@ -222,6 +222,12 @@ def vof_against(s, card_id, side, ignore_mines=False):
     return next(x for x in tr if x[1] == best)[0], best, [x[2] for x in tr]  # best is the minimum of tr: never empty
 
 
+def any_vof(s, card_id):
+    """L756: a VOF marker of either side lies on the card. The Rally Actions and Infiltrate ask for 'any VOF marker' on
+    the card [Action Menu 4.2.3, 5.1.4], so the player's own Point Blank VOF counts too, though it hits only the enemy."""
+    return any(vof_against(s, card_id, side) is not None for side in ("US", "Enemy"))
+
+
 def pdfs_to(s, card_id, target_side):
     """Cards from which fire of the opposing side affects card_id from outside."""
     side = state.opponent_of_side(target_side)
@@ -281,6 +287,9 @@ def fire_position_forbidden(s, e):
         c = state.card(s, e["card"])
         if "Woods" in c.get("terrain", "") or c.get("mortar_banned"):
             return "Mortars do not fire from Woods [RULE 7.3.1 p.53, FM1 p.36]"
+        banned = [x for x in s.get("no_mortar_fire_from") or [] if x in (c.get("terrain") or "")]
+        if banned:  # [Vietnam CSR 9 p.15] no mortar fire out of Jungle
+            return f"Mortars do not fire from {banned[0]} [campaign special rule]"
         cv = geometry.cover_marker(s, e)
         if cv and cv["type"] in rules.NO_FIRE_FROM_COVER:  # Light/Strong Building are the CSR 8 names
             return "Mortars do not fire from Building/Bunker/Cave/Pillbox [RULE 7.3.1 p.52]"

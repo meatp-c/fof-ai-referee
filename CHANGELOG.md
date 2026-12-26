@@ -1,6 +1,69 @@
 # Changelog
 
-## 2026-12-18 (sixteenth release)
+Version numbers: the first number counts the campaigns the engine was played with at the table (1 Normandy, 2 Korea
+Naktong River, 3 Korea Heartbreak Ridge, 4 Vietnam), the second new missions or rule blocks, the third releases with
+fixes only. `python3 tool/fof.py version` prints the version of your copy. Up to 3.2.0 the releases were counted (first
+to sixteenth release); their version numbers were assigned afterwards.
+
+## 4.0.0 (2026-12-26)
+A third campaign: the first Vietnam mission, a helicopter assault in four waves onto a Landing Zone in the middle of a
+map without a Staging Area, played at the table to the end (ten turns, after one restart), with the Between Mission
+Sequence after it. The building blocks (L763 to L775) were built beside the running Korea game and merged before the
+mission; L777 to L801 are what play at the table found. The mission data stay local as before; the blocks are switched
+on by setup keys. Also in this version: the fifth and sixth mission of Heartbreak Ridge (Attack on Hill 1024, Defense
+of Hill 1024), both played at the table to the end, and the between mission sequences after them (L746 to L762).
+- L802: version numbers instead of counted releases; new command `version`.
+- L801: on a map without a Staging Area a Paralyzed or Litter Team of the player retreats towards the Landing Zone (3.5.2 with 11.1.3): only adjacent cards closer to it count, then no VOF before the best cover as before. A team on the Landing Zone itself and the enemy keep any adjacent card without the opponent.
+- L800: wording found in play. With the option that keeps a weaker VOF marker beside a stronger one, a weaker VOF that ends or begins is announced as a marker to remove or to add; a Critical Hit of a Grenade Attack names the CRITICAL HIT! marker (with one Grenade! marker on a target out of cover, 7.10.3); the line for a squad's last step names its rating; `status` shows `+Crossfire` on an empty card under two PDFs (6.2.4).
+- L799: `reconstitute` of a unit built from Replacement steps alone puts it on the Staging Area card, or on the card of the CO HQ where the map has none.
+- L798: new `campaign rotate <unit> [--replacement=1]` for a campaign that sends Veteran steps home before reconstitution (campaign key `veteran_steps_removed`): without the option a Veteran unit loses a step or leaves the roster; with it a Green Replacement takes over a Line or Veteran PLT HQ after the promotions, once per sequence.
+- L797: `campaign between` drops the step mix a unit got from the experience pool of the setup: after the mission every step has the level of its unit (12.4), so promotion costs and Veteran steps are counted from the unit level.
+- L796: `extend` takes rows down to -3 on a map without a Staging Area, so a chain of new cards to maximum range (8.4.5) can also run below the map; card ids of negative rows start with `m` like those of negative columns.
+- L795: `set <unit> lat_vof=<rating>` records the rating of the generic Fire Team of the campaign for a unit that has no squad breakdown (weapons teams, HQs, Staff, FOs), so a team rallied from them gets the counter of its era (6.5.2).
+- L794: a team that a Rally order turns into a Fire or Assault Team is the generic team of the era; the grenade launcher of a squad's last steps does not come back with it (6.5).
+- L793: the Capture Segment first handles every Paralyzed and Litter Team and then the Casualties, so steps that captors turn into Casualties (missions without prisoners, 8.15) leave the board and score in the same segment (3.5.1).
+- L789: `heli result ... --shooter=<enemy>[,..]`: the unit that fired at the helicopter uses up its shot, also after a failed attempt (10.6.2), and is marked Moved/Fired (10.5.4).
+- L788: an enemy squad with grenade launchers (7.7) that draws a Grenade Attack fires along its PDF at a target at Close range, without ammunition and without Jam; two cards away it takes the alternative of the table.
+- L787: `extend` takes columns down to -3 (a second and third ring to the left).
+- L786: Fall Back without an enemy side: several US-occupied cards at the same distance give one direction (their sum, rounded to the nearest of the eight directions); R# decides only when they cancel each other.
+- L785: a new Litter or Paralyzed Team keeps the LAT table of its squad, so a later Rally gives the Fire Team rating of the campaign.
+- L783: new setup key `no_enemy_side` for missions where contact comes from every side (8.6.3 note): Fall Back leads away from the closest US-occupied card, the three places on the far side are the candidates, and a place without a card is off-map; `--away=<card>` after an R# draw where the direction is open. Missions with a clear enemy side are unchanged.
+- L782: squads with grenade launchers are AT-capable at Point Blank and Close range (chart row 40mm Grenade Launcher) and count for Reaction Fire on landing helicopters; a helicopter is under fire only from a weapon with a gunnery value at that range. The WATCH line names weapon and value per firer.
+- L779: a squad with grenade launchers that is placed with a PDF at Close range opens fire with its basic VOF and also attempts a Grenade Attack (8.4.3); `pc contact ... --grenade=yes|no`.
+- L777: `heli detach` gives the detached team the fixed level of its type (Assault Team Line, Fire Team Green) and leaves the squad's level alone (4.2.5, 12.4).
+- Tests that read mission setup files skip where the files are missing, as in this kit.
+- L775: the briefing and `status` name the objective `clear_min` with its count of Cleared cards instead of the line of the training games.
+- L774: the test of L762 no longer depends on where the reshuffle card lies in the shuffled deck.
+- L773: merge of L763 to L772 onto L762; rule quotations in the new comments replaced by paraphrases with the rule number.
+- L772: campaign key `veteran_steps_removed`: the mission end text names the Veteran steps that leave before reconstitution and promotion.
+- L771: smaller rules. Building cover from the setup's `building_table` names its own source in the messages; setup key `no_mortar_fire_from` (terrain types a mortar may not fire from); on a map without a Staging Area (`no_staging`) a Paralyzed or Litter Team retreats to any adjacent card without the opponent, first without VOF, then by the best cover (3.5.2, own reading); the direction prompt lists the names of an 8-direction table.
+- L770: setup key `medevac`: Designate New Tactical Control (4.2.1l) puts the MEDEVAC LZ only on a card with the helicopter symbol, and casualties leave from it in the Clean Up only with an HQ or Staff unit on the card (5.1.7).
+- L769: helicopters under fire (11.1.5, 10.7) as a guided step. With VOF on a Landing Zone the helicopters taking off stay until their result is booked, and the others wait; a helicopter that lands under fire keeps its troops on board. The player draws the AT card; `heli result <helicopter> ok|undamaged|damaged|autorotate|crashed` books the result with its consequences (Loiter, Outbound and grounded in the Pick-Up Zone, Wreck marker with one Fire Team per step that owes a HIT, Burning Wreck with casualties). The phase cannot be left before that. Wrecks count against the vehicle limit of a Landing Zone. A flight can be sent to a Secondary LZ: `heli land <flight> --lz=<card>` (helicopter symbol and coloured smoke, 11.1.3).
+- L768: helicopter assault (11.1, 11.2): new module `helicopter.py`, command `heli` (status, `load`, `unload`, `leave`, `detach`, `depart`, `loiter`, `abort`, `land`, `activate`, `result`). The Helicopter Control Card boxes are cards outside the grid (`heli_area`); the load plan is made before turn 1 (every unit on board or left behind, capacity per helicopter, `heli detach` splits one step off a squad); on entering phase 3.6 the helicopters move by themselves; troops disembark Exposed (10.2.2), at most 16 steps on the card and four vehicles on a Landing Zone; passengers are out of communication (11.1.4). New options `--cup`, `--levels`, `--lz`, `--ammo`.
+- L767: Higher HQ events of the mission type: two events that demand newly cleared cards in the same turn (checked in the Clean Up), an ammunition resupply helicopter in direct support (`event ... --ammo=<type>`, then `heli activate <helicopter> [--lz=<card>]` in the impulse of the CO HQ, 11.1.1), tank support with its own chart row, the staff counter names of Checking Up from the event entry (`staff`), and a Fall Back towards the nearest map edge away from the player's units (`edge`; ties by R# and `--to="<unit>:<card>"`).
+- L766: setup key `tunnels`: at placement the player's units on the candidate cards do not count; a unit placed among them fires there at Point Blank, units in a Bunker and mortars keep the triggering card. The Tunnels event puts new unknown PC markers on the cleared cards.
+- L765: enemy of the mission type: packages over several cards (`with_previous`), a direction table with eight directions (side and rear), squads drawn from a cup of differing counters (`pc contact ... --cup=<no>[,<no>]`, setup key `squad_cup`), map extension in every direction on a map without a Staging Area (one ring, 8.4.5), a one-shot AT asset (`asset_weapon`) used in the Grenade Attack of the Activity Check and as AT fire, a hint at the replacement package (`fallback_package`), and Advance towards the Landing Zone where there is no Staging Area.
+- L764: units of the mission type: man pack radios reach every card (4.3.5B) and any device of the net serves the battalion net; the choice between two mortar organisations before turn 1 (`setup "CO HQ" --mortar=section|platoon`, setup key `mortar_options`); squads with grenade launchers (7.7: Close Range, no ammunition, no Jam); breakdown values per unit (`lat_vof`, `last_two_values`); experience per step from a campaign pool (`setup <unit> --levels=V,L,G`, unit level by 12.6; the pool has to be used up before turn 1).
+- L763: setup keys for a mission without a Staging Area that starts by helicopter (`no_staging`, `air_assault`, `helicopters`, `heli_depart`), the objective `clear_min` (a number of Cleared cards), Experience per Cleared card with a higher value above a threshold, and separate values for captured and uncaptured enemy casualty steps. Face-down cards need no terrain before turn 1.
+- L762: `sequence --draw` takes its cards from the virtual deck of L757, so they are used up like every other draw.
+- L761: a Rally Action under General Initiative is the unit's own attempt, drawn with its own experience; `--originator=<HQ>` is refused for it (6.5.1, rules forum). The actions that always need an HQ (4.1.3) keep the option.
+- L760: an Attempt to Reconstitute Squad is the action of this impulse for every team named, so a second attempt with the same teams and another recipient is refused (4.2).
+- L759: a Grenade Attack given with `--unit=<enemy on another card>` and no `--target` is checked for that card before the draw prompt (7.10.1).
+- L758: no Infiltrate offer to a Fire Team or a Litter Team unless the destination is friendly-occupied and without VOF (4.2.5).
+- L757: new command `draw <n> [--r=<column>] [--ncm=<column>] [--hit=yes] [--for=<text>]`: Action cards from a virtual deck with draw pile, discard pile and reshuffle card (2.2.3). The reshuffle card does not count as a drawn card; the draw is finished, then the whole deck is shuffled again. The deck lies in `<game>/deck.json` outside the game state (an undo does not put cards back) and needs the player's own card data (`data/action_cards.json`, the reshuffle card as an entry without card fields). Every draw is noted in the log.
+- L756: a Rally Action (4.2.3a to f) and an Infiltrate within a Card are automatic only without any VOF marker on the card; the player's own Point Blank VOF marker counts (Action Menu 4.2.3, rules forum).
+- L755: `step.py --probe` takes the snapshot of the start of the Combat Effects Segment into its copy, so the marker table on leaving the segment is complete in the probe too (the booking always printed it).
+- L754: `hit <unit> HIT P L` reads letters given as separate words like `PL`; more than two letters are refused (6.4.3). A second word was dropped without a message.
+- L753: the hints that offer an Infiltration name the number of cards for the experience of the unit (5.1.4), not always 2.
+- L752: a gun in a Bunker or Pillbox takes a Final Protective Line only when the arrow of the marker points along the same diagonal (5.3.2, 7.2.4); an FPL along a diagonal without a map card gets a `WATCH` line.
+- L750: Grenade Preference (both sides on one card) only for units with a printed VOF rating (7.10.1); a Spotter on a card with player units keeps its Spotter row.
+- L751: no free response throw (7.10.5) for a unit without a printed VOF rating (an HQ, Staff or FO), since only such units can attempt a Grenade Attack (7.10.1).
+- L749: setup of a defensive mission with its own instructions: `foxhole_setup` with `"occupied": true` puts Foxholes only on US-occupied cards; `objective bunker <card> <card it faces>` (setup key `bunker_setup`) places a Bunker with its step limit and fire direction (5.3.2); `fpf_groups` gives one FPF marker per kind and lets the player name its firing agency (7.16.2D); an enemy heavy fire event with `"random_card": true` puts a single Pending Fire Mission on a random US-occupied card (`--card=`), without Spotter and Target marker.
+- L748: Max LOS/Range of package units placed together on one card follows the longest weapon range of the group; a unit whose own range does not reach the trigger card waits and opens fire once a target is in its range (rules forum).
+- L747: notes collected in play. With the table convention `U46_weaker_vof_marker_stays` the Point Blank VOF markers (upper right, lower left) stay beneath a whole-card VOF that is at least as good; their changes are reported with `lies beneath ...` and get a row in the marker table (`(beneath)` in the `lies:` list). A unit that enters a card under a Pending Fire Mission gets a `WATCH` line (the mission turns active in 3.7.1 of the same turn). An enemy Concentrate Fire result without the ammo for the turn (7.18.4) is refused with the request to draw the activity R# again (8.6.2); only a row without another result ends in no action. `reconstitute --veteran=<n>` adds Veteran Replacement steps (12.4), limited to one per `veteran_per_casualties` casualty steps of the mission.
+- L746: a sharp crest between two columns (setup key `crest`, `{"after_column": n, "ncm": 1}`): no LOS runs diagonally across it, and direct fire, a Sniper and Grenade markers that come across it get the modifier as a fire effect of their own (6.4). The event Keep Pushing can put its Secondary Objective into a random column (`"secondary_column": "random"`, `--column=` after an R# draw).
+
+## 3.2.0 (2026-12-18)
 Updates from the third and fourth mission of Heartbreak Ridge (Attack on Hill 983-940 and Attack on Hill 894), both
 played at the table to the end, and from the between mission sequences after them.
 - L744: Staging and Tank Support Area cards are no mission rows or columns: the top row and the off-map Fall Back at the enemy edge ignore them (8.6.3).
@@ -20,7 +83,7 @@ played at the table to the end, and from the between mission sequences after the
 - L729: PDF markers follow the edge they lie on (6.3.1): two PDFs that cross the same edge in opposite directions share one double-arrow marker, facing PDFs with a card in between keep two single-arrow markers, and a ceased side is reported for removal.
 - L728: setup key `fm_two_cards` for a fire mission that also hits one adjacent card chosen by the player (`--second=<card>`).
 
-## 2026-12-08 (fifteenth release)
+## 3.1.0 (2026-12-08)
 Updates from the second mission of Heartbreak Ridge (Attack on Hill 773), played at the table to the end, and from
 the between mission sequence after it.
 - L727: `hq <name>` lists the units of the HQ or Staff with their Experience and ammo at the start of the impulse.
@@ -30,7 +93,7 @@ the between mission sequence after it.
 - L723: `event` accepts `--card=` (Heartbreak Ridge Sniper event).
 - L722: the Fire Team side of a tripod machine gun keeps the tripod arrow on most counters, so it does not fire with an Exposed marker and still draws the extra card for Concentrate Fire (7.2.1); unit key `ft_tripod: false` for a counter whose back shows no arrow.
 
-## 2026-12-05 (fourteenth release)
+## 3.0.0 (2026-12-05)
 Updates from the first mission of the Korea campaign Heartbreak Ridge (Attack on Hill 983-940), played at the table
 to the end, and from the setup of Naktong River Mission 6. Heartbreak Ridge brings a steep ridge with its own movement
 and grenade rules, an enemy that prefers grenades, new events on both sides and a package table that depends on the
@@ -62,7 +125,7 @@ other missions are not affected.
 - L696: Air Strike (7.16.2 G): agencies listed in the setup key `fm_air` need a mark (colored smoke on the nearest friendly card or a WP mission on the target), get no Target marker, and the net AIR CTL counts for communication; the Pending marker becomes the Air Strike marker in 3.7.1.
 - L695: KATUSA steps (Naktong Mission 6, MSR 2): unit key `katusa`; they do not supplement or reconstitute regular squads or a Platoon HQ, and are not promoted from Line to Veteran.
 
-## 2026-12-01 (thirteenth release)
+## 2.6.0 (2026-12-01)
 Updates from Naktong River Mission 5, TF Bradley Counterattack: an attack over five rows with a tank platoon against
 enemy tanks, played at the table to the end, and the review after the mission. All open options and table decisions
 were checked against the rulebook, the Clarifications and the developer answers in the rules forum; where the tool
@@ -82,7 +145,7 @@ that cannot be carried out is drawn again.
 - L684: `setup <vehicle> --platoon=<n>` refuses a vehicle that belongs to a vehicle platoon: it takes orders only from its Vehicle PLT HQ and the CO HQ (10.1.2). A weapons platoon with its own HQ (the HMG Platoon) can still be attached.
 - L683: an enemy tank priority list that names "any visible US Tank" (`special_rules.tank_targets = "tanks"` in the mission setup) no longer takes a Jeep or a truck as its priority 1 target; Reaction Fire stays the general rule (10.5.4).
 
-## 2026-11-29 (twelfth release)
+## 2.5.0 (2026-11-29)
 Updates from Naktong River Mission 4, NKPA Offensive Phase II: a daytime defensive mission with enemy tanks and
 trucks, played at the table to the end, and the work after the mission. New are the placement overview for a PC
 marker (`pc <card>`), the Commands line with every check line, the `sequence` command and the Between Mission
@@ -113,7 +176,7 @@ Sequence in the tool (`campaign between`, `campaign company`).
 - L656: a package vehicle without a VOF (`no_vof`, e.g. a truck) is placed without a VOF prompt and never opens fire.
 - L655: package placement tables per column band (`direction_table.by_column`); a package unit can ride in the vehicle placed before it (`mounted`); `special_rules.vehicle_exit` sends enemy tanks and trucks towards and off the bottom of the map (least VOF first, regular terrain before SLOW, ties drawn with `--route=`); mounted units make no Activity Check and take no actions from Events; the enemy Fall Back event no longer moves vehicles.
 
-## 2026-11-25 (eleventh release)
+## 2.4.0 (2026-11-25)
 Defensive missions, built for Naktong River Mission 3 (a night defensive mission against the NKPA offensive) and
 played at the table to the end of the mission.
 - L653: rule citations name the rules forum in general instead of single threads.
@@ -156,7 +219,7 @@ played at the table to the end of the mission.
 - A phone chain over diagonally adjacent cards is confirmed by the example of 4.3.4 (p.28); the message names it instead of an open-question tag. L635
 - Package variant and placement messages cite the mission's package table instead of a fixed Normandy page. L636
 
-## 2026-11-17 (tenth release)
+## 2.3.0 (2026-11-17)
 Updates from Naktong River Mission 2, Holding the Naktong Line, a Combat Patrols mission played with all three
 patrols. Combat Patrols no longer depend on the Normandy layout, and the rulings found on the rules forum after the
 mission are built in.
@@ -184,7 +247,7 @@ mission are built in.
   a CO Staff given `--platoon` is told to join a patrol with `--with`. L628
 - The board totals list the cards per observer for each firing agency of the mission. L629
 
-## 2026-11-14 (ninth release)
+## 2.2.0 (2026-11-14)
 The engine is now English inside as well. Until this release the game state, the setup files and the words the engine
 used internally for commands, options and values were German, and GLOSSARY.md translated them. Now the keys and values
 in the game state and in setup files are English (`units`, `card`, `side: Enemy`, `area: open`, ...), and so are the
@@ -306,7 +369,7 @@ command names, sub-commands and options inside the engine, and the names of file
   - Snipers pick their target card by the sniper priorities of 6.1.1 (card with an HQ, Staff or Leader first). L615
   - A Church Tower marker holds one step (5.3.3). L616
 
-## 2026-11-07 (eighth release)
+## 2.1.0 (2026-11-07)
 This release comes mostly from a full review of the engine code rather than from play at the table. The fixes come
 with tests. It also adds the company jeep for Naktong River Mission 1.
 - Company jeep (Naktong Mission 1, 10.8.1): a jeep without crew that carries up to two steps of infantry
@@ -354,7 +417,7 @@ with tests. It also adds the company jeep for Naktong River Mission 1.
   explains how the engine is built. L530, L554-L558
 - Tests: 549 tests in the full project (the kit skips those that need mission data).
 
-## 2026-11-05 (seventh release)
+## 2.0.0 (2026-11-05)
 Engine updates from the first game of the Korea campaign at the table (Naktong River Mission 1, attempt 1 and most of
 attempt 2, counter attack included) and from a research pass on open rules questions:
 - Setup: rifle grenades as one 2-shot counter per platoon where the mission says so; free radios from the TO&E
@@ -387,7 +450,7 @@ attempt 2, counter attack included) and from a research pass on open rules quest
 - `fof.py` refuses options that belong to `zug.py` (`--probe`, `--all`, `--msg`). L501
 - Tests: 459 tests in the full project (the kit skips those that need mission data).
 
-## 2026-10-31 (sixth release)
+## 1.5.0 (2026-10-31)
 Engine updates from Normandy Mission 7 (campaign complete) and first building blocks for the Korea campaign:
 - Game step runner: new `tool/zug.py`, one call per game step (commands on stdin), probe in a scratch copy, booking
   only without VIOLATION, then git commit; undo works in the probe; new result `OPEN:` (exit 0) for steps that are
@@ -416,7 +479,7 @@ Engine updates from Normandy Mission 7 (campaign complete) and first building bl
   activated every turn (MSR 3, CSR 9), tanks out of ammo leave the board. L477-L488
 - Tests: 16 new test files, 421 tests in the full project (the kit skips those that need mission data).
 
-## 2026-10-24 (fifth release)
+## 1.4.0 (2026-10-24)
 Engine updates from Normandy Missions 5 and 6 (the first mission with tanks and AT guns) and from a full code review
 of the engine:
 - Vehicles and AT combat (chapter 10): new module `vehicles.py` with the Vehicle and AT Weapons chart (WWII rows, AT
@@ -463,7 +526,7 @@ of the engine:
   (Normandy M1 357 commands, M4 98 commands) unchanged except one intended correction: a Fire Team that becomes a
   casualty is now listed as Removed from Play. L350
 
-## 2026-10-18 (fourth release)
+## 1.3.0 (2026-10-18)
 Engine updates from a rules audit against the rulebook examples and from Normandy Mission 5 play (night combat
 patrols, three platoons one after the other):
 - Fire: Grazing Fire for tripod MGs along the whole PDF up to maximum range, same elevation or a steady slope only
@@ -512,7 +575,7 @@ patrols, three platoons one after the other):
   (Normandy M1 357 commands, M4 98 commands) unchanged except two intended corrections (Fall Back priority 3,
   Smoke on the firing card).
 
-## 2026-10-13 (third release)
+## 1.2.0 (2026-10-13)
 Engine updates found during Normandy Mission 4 play (counter attack, grenade fights, retreats and captures), plus
 the fall-back and grenade rulings collected from the rules forum after the mission:
 - New command `retreat <unit> [<card>]` (German `rueckzug`) for 3.5.2: checks whether a retreat is mandatory
@@ -543,7 +606,7 @@ the fall-back and grenade rulings collected from the rules forum after the missi
   (8.5). L108
 - Small fixes: English area names in the move-within-a-card message, `hit` without arguments prints its usage. L105, L118
 
-## 2026-10-12 (restructuring, same behaviour)
+## 1.1.1 (2026-10-12) (restructuring, same behaviour)
 - New command `undo <entry> --reason=..` (German `zurueck`): every save keeps a snapshot of the state in
   `<game>/verlauf/<entry>.json` (last 40 entries); undo restores one and lists the discarded entries.
 - Fix after the rename: 35 keyword arguments that write game-state keys (`update(karte=...)`, `dict(punkte=...)`)
@@ -567,7 +630,7 @@ states before and after every step.
 Internal change numbers (L..) refer to the gap list kept during play. Rule references are Series Rules 3rd Edition
 (page numbers) and the Normandy Campaign Book (CSR/MSR).
 
-## 2026-10-12 (second release)
+## 1.1.0 (2026-10-12)
 Engine updates found during Normandy Mission 3 and 4 play:
 - Enemy leaders with Rifle Grenades act as G! units along their card's PDF (8.9); offensive table rows fixed
   (Assault 1/4 No Action, 2-3/4 Grenade Attack, 4/4 Advance; Overrun Auto). L67, L86, L89
@@ -590,5 +653,5 @@ Engine updates found during Normandy Mission 3 and 4 play:
   messages (7.10.5). L69, L70, L92
 - Dead code removed, f-string and unused-variable cleanups (pyflakes clean). L81
 
-## 2026-10-09 (first release)
+## 1.0.0 (2026-10-09)
 Engine as used for Field Manual 1 and Normandy Missions 1 to 3, with English output and English command aliases.

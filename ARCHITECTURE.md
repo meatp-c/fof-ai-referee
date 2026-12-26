@@ -37,6 +37,8 @@ cards, ... then --success=yes|no"); nothing is saved and the command is repeated
 | | `contact.py`, `events.py` | potential contact, packages and their placement, mines; Higher HQ events |
 | vehicles | `vehicles.py` | AT Combat & Vehicle Movement phase 3.6 as a queue of draws and per-action plans |
 | setup | `setup.py`, `campaign.py` | terrain, objectives, unit setup, assets, radios; experience, mission end, patrols, reattempts |
+| virtual deck | `deck.py` | `draw`: Action cards from a draw pile with discard pile and reshuffle card, kept in `<game>/deck.json` |
+| helicopters | `helicopter.py` | `heli`: load plan, the boxes of the Helicopter Control Card, automatic movement on entering phase 3.6, disembarking, results of fire on helicopters, direct support |
 
 Import cycles are normal here: modules import each other as module objects (`from . import commands`) and only
 use attributes at call time. Tables built at import time never reference a function of another module directly

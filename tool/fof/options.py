@@ -36,6 +36,7 @@ KNOWN_OPTIONS = frozenset(
         "--asset",
         "--from",
         "--replacement",  # L725 reconstitute with Green Replacement steps
+        "--veteran",  # L747 reconstitute with Veteran Replacement steps (12.4)
         "--second",  # L728 second card of a Napalm Air Strike
         "--tank-target",  # L737 card the colored smoke marks for the tanks of a Tank Support Area
         "--game",  # step.py only; cli.main refuses it with a hint
@@ -46,6 +47,8 @@ KNOWN_OPTIONS = frozenset(
         "--cc",
         "--cc2",
         "--cover",  # L638: enemy cover tie by R#
+        "--away",  # L783: Fall Back without an enemy side, the US card that sets the direction
+        "--shooter",  # L789: heli result, the enemy units whose Reaction Fire was drawn by hand
         "--cover_draw",
         "--cover_max",
         "--unit",
@@ -88,6 +91,9 @@ KNOWN_OPTIONS = frozenset(
         "--fpf",
         "--origin",
         "--r",
+        "--ncm",  # L757 draw: Combat Resolution column
+        "--hit",  # L757 draw: Hit Effects draw
+        "--for",  # L757 draw: what the cards are drawn for
         "--edges",
         "--range",
         "--direction",
@@ -104,6 +110,10 @@ KNOWN_OPTIONS = frozenset(
         "--new-type",
         "--variant",
         "--leader-squad",
+        "--cup",
+        "--levels",
+        "--lz",
+        "--ammo",
         "--ooa-flip",
         "--vof",
         "--source",

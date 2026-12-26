@@ -172,15 +172,17 @@ def _friendly_no_tank_support(s, ev, o, prot, i):
 
 def _friendly_checking_up(s, ev, o, prot, i):
     co = s.get("co_hq")
-    who = o.get("--who")
+    who = {"Bde": "Rgt"}.get(o.get("--who"), o.get("--who"))  # one counter: Rgt/Bde Commander
+    staff = {"Rgt": "Rgt Cmdr", "Bn": "Bn Cmdr", **(ev.get("staff") or {})}  # Vietnam: the brigade commander
     if who not in ("Rgt", "Bn"):
         raise rules.Violation(
-            "Checking Up: choose Higher HQ Staff by R#/2 (Rgt Cmdr or Bn Cmdr) and --who=Rgt|Bn [Normandy M1 p.18]"
+            f"Checking Up: choose Higher HQ Staff by R#/2 ({staff['Rgt']} or {staff['Bn']}) and --who={staff['Rgt'].split()[0]}|Bn "
+            "[mission event Checking Up, 4.1.1 p.18]"
         )
     if co not in s["units"]:
         prot.append(f"{co} not in play: event not possible, no event [3.1 p.15]")
         return
-    name = "Rgt Cmdr" if who == "Rgt" else "Bn Cmdr"
+    name = staff[who]
     c = s["units"][co]
     s["units"][name] = {
         "type": "HQ",
@@ -282,6 +284,45 @@ def _friendly_screaming_route(s, ev, o, prot, i):
     prot.append(
         f"Mandatory (if Commands suffice): at least one unit toward Route Point {idx + 1} ({s['event_route']['target']}); fulfilled = 1 Experience Point [Normandy M3 p.26]"
     )
+
+
+def cleared_cards(s):
+    return sorted(
+        k for k, c in s["cards"].items() if not c.get("staging") and not c.get("outside") and campaign.is_cleared(s, k)
+    )
+
+
+def _friendly_wants_progress(s, ev, o, prot, i):
+    """[Vietnam M1 p.18] The two battalion events that demand one or two newly cleared cards in this turn. Checked in
+    Clean Up (progress_end)."""
+    need = int(ev.get("clear_cards", 1))
+    s["event_progress"] = {"turn": s["turn"], "need": need, "before": cleared_cards(s), "star": bool(ev.get("star"))}
+    prot.append(
+        f"Mandatory: clear {need} new card{'s' if need > 1 else ''} this turn; fulfilled = 1 Experience Point, no "
+        "penalty otherwise [mission Higher HQ Events]"
+    )
+
+
+def progress_end(s, prot):
+    """Clean Up: the cards newly Cleared this turn against the Battalion's demand."""
+    ep = s.pop("event_progress", None)
+    if not isinstance(ep, dict) or ep.get("turn") != s["turn"]:
+        return
+    new = [k for k in cleared_cards(s) if k not in ep["before"]]
+    if len(new) >= ep["need"]:
+        prot.append(f"Battalion's demand met ({', '.join(new)} cleared this turn)")
+        if ep.get("star"):
+            campaign.book_xp(
+                s, campaign.xp_table(s, "hq_event_star") or 1, "HQ event completed (new cards cleared)", prot
+            )
+    else:
+        prot.append(f"Battalion's demand not met ({len(new)} of {ep['need']} new cards cleared): no Experience Point")
+
+
+def _friendly_resupply_helicopter(s, ev, o, prot, i):
+    from . import helicopter
+
+    helicopter.resupply(s, ev, o, prot)
 
 
 def _friendly_heat(s, ev, o, prot, i):
@@ -518,6 +559,16 @@ def _friendly_keep_pushing(s, ev, o, prot, i):
             f"[{ev.get('source', 'mission event')}]"
         )
     inside = {k: c for k, c in s["cards"].items() if not c.get("staging") and not c.get("outside")}
+    sec_col = ev.get("secondary_column", 2)
+    if sec_col == "random":
+        # L746 [Heartbreak Ridge M5 p.32]: the Secondary Objective goes to a random column
+        cols = sorted({c["column"] for c in inside.values()})
+        sec_col = options.int_opt(o, "--column", "Keep Pushing --column")
+        if sec_col not in cols:
+            raise rules.Violation(
+                f"Keep Pushing: the Secondary Objective goes to one random column: draw an R# in column {len(cols)} "
+                f"and add --column=<{'|'.join(str(c) for c in cols)}> [{ev.get('source', 'mission event')}]"
+            )
     r = max(c["row"] for c in inside.values()) + 1
     start = s.setdefault("pc_start", {})
     new, kept = [], []
@@ -538,8 +589,8 @@ def _friendly_keep_pushing(s, ev, o, prot, i):
         if not state.units_on(s, k):  # no marker where an enemy unit already sits [1.2.7]; the card still counts
             s["cards"][k]["pc"] = "A"
     sec = None  # L721: the event of Mission 2 (p.20) adds the row without a Secondary Objective ("secondary_column": null)
-    if ev.get("secondary_column", 2) is not None:
-        sec = state.card_id(r, ev.get("secondary_column", 2))
+    if sec_col is not None:
+        sec = state.card_id(r, sec_col)
         s.setdefault("objectives", {})["secondary"] = sec
     s["keep_pushing"] = s["turn"]
     s["loa"] = f"above row {r}"
@@ -606,6 +657,8 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i == "counter_battery", _friendly_counter_battery),
     (lambda i, ev: i == "ammo_resupply", _friendly_ammo_resupply),
     (lambda i, ev: i == "flanks_open", lambda s, ev, o, prot, i: defense.flanks_open(s, prot)),
+    (lambda i, ev: i == "wants_progress", _friendly_wants_progress),
+    (lambda i, ev: i == "resupply_helicopter", _friendly_resupply_helicopter),
 )
 
 
@@ -628,6 +681,7 @@ def _enemy_evacuate(s, ev, o, prot, i, without_us):
         c = s["cards"][k]
         if c.get("casualties_enemy"):
             prot.append(f"{k}: {c['casualties_enemy']} enemy Casualties removed")
+            campaign.xp_uncaptured(s, c["casualties_enemy"], k, prot)
             c["casualties_enemy"] = 0
 
 
@@ -692,6 +746,40 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
     prot.append(f"These units make no further Activity Check in {enemy.enemy_segments(s)[1]} [3.4.1 p.16]")
 
 
+def edge_fall_back(s, e, us_cards):
+    """[Vietnam M1 p.18] Fall Back event: every unpinned unit heads for the nearest map edge, away from the US units. One card
+    straight towards a map edge; only directions that lead away from the closest US-occupied card count, of those
+    the closest edge, then the larger distance to the US units. Returns (candidate cards, reason to stay)."""
+    c = state.card(s, e["card"])
+    if c.get("outside"):
+        return [], "is already beyond the map edge"
+
+    def near_us(row, column):
+        return min(
+            ((state.card(s, k)["row"] - row) ** 2 + (state.card(s, k)["column"] - column) ** 2) for k in us_cards
+        )
+
+    here = near_us(c["row"], c["column"]) if us_cards else 0
+    found = []
+    for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        dist = 0
+        while True:
+            k = geometry.card_at(s, c["row"] + dr * (dist + 1), c["column"] + dc * (dist + 1))
+            if k is None or state.card(s, k).get("outside") or state.card(s, k).get("staging"):
+                break
+            dist += 1
+        gain = near_us(c["row"] + dr, c["column"] + dc) - here if us_cards else 1
+        if gain > 0:
+            found.append((dist, -gain, geometry.card_at(s, c["row"] + dr, c["column"] + dc) if dist else None))
+    if not found:
+        return [], "has no card that leads away from the US units"
+    best = min(x[:2] for x in found)
+    cands = [x[2] for x in found if x[:2] == best]
+    if best[0] == 0:
+        return [], "is at the map edge"
+    return sorted(cands), None
+
+
 def _enemy_fall_back(s, ev, o, prot, i, without_us):
     # L737, setup key near_us: 'All non-paralyzed units on or adjacent to a US-occupied card move straight back'
     near = ev.get("near_us")
@@ -700,6 +788,7 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
         for u in s["units"].values()
         if u["side"] == "US" and u.get("card") in s["cards"] and not s["cards"][u["card"]].get("staging")
     }
+    picks = dict(x.rsplit(":", 1) for x in options.list_option(o, "--to") if ":" in x) if ev.get("edge") else {}
     for n, e in list(s["units"].items()):
         if e["side"] != "Enemy" or e.get("card") not in s["cards"]:
             continue
@@ -716,8 +805,23 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
             prot.append(f"{n} is immobile (AT gun), stays [8.12 p.68]")
             continue
         c = state.card(s, e["card"])
-        target = geometry.card_at(s, c["row"] + 1, c["column"])
+        how, rule = "falls straight back", "8.6.1C, Normandy M1 p.18"
         s["event_units"].append(n)  # no Activity Check in the check segment (prepare_enemy_check)
+        if ev.get("edge"):
+            cands, stay = edge_fall_back(s, e, us_cards)
+            if stay:
+                prot.append(f"{n} {stay}, stays [mission event Fall Back]")
+                continue
+            target = cands[0] if len(cands) == 1 else picks.get(n)
+            if target not in cands:
+                raise rules.Violation(
+                    f"Fall Back of {n}: {', '.join(cands)} are equally close to a map edge and equally far from "
+                    f'the US units, draw R# (column {len(cands)}) and book the event with --to="{n}:<card>"'
+                    "[,<unit>:<card>..] [mission event Fall Back]"
+                )
+            how, rule = "falls back towards the closest map edge", "8.6.1C, mission event Fall Back"
+        else:
+            target = geometry.card_at(s, c["row"] + 1, c["column"])
         if target is None:
             if state.option(s, "U18_fall_back_edge_offmap"):
                 enemy.remove_enemy(
@@ -734,7 +838,7 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
             prot.append(f"{n} ({e['type']}): VOF on {target}, no Fall Back possible, stays [RULE 4.2.5 p.26, E90]")
             continue
         # the one enemy move path (ammo surplus, Deep Bunker left, best free cover, Exposed, mine check)
-        enemy.move_enemy(s, n, target, prot, how="falls straight back", rule="8.6.1C, Normandy M1 p.18")
+        enemy.move_enemy(s, n, target, prot, how=how, rule=rule)
     if defense.defensive(s) and ev.get("mlr_advance"):
         if o.get("--who"):
             defense.fall_back_advance(s, o["--who"], o.get("--to"), prot)
@@ -1071,12 +1175,32 @@ def _enemy_heavy_fire(s, ev, o, prot, i, without_us):
 
     title = ev["text"].split(":")[0]
     us, _en, _joint = occupation(s)
+    value = ev["fire"]["value"]
+    if ev.get("random_card"):
+        # L749: a single fire mission on one random US-occupied card, no Spotter and no Target marker
+        if not us:
+            prot.append(f"{title}: no US-occupied card on the map, no effect")
+            return
+        lead = us[0] if len(us) == 1 else o.get("--card")
+        if lead not in us:
+            raise rules.Violation(
+                f"{title}: select the US-occupied card at random, R# column {len(us)}: "
+                + ", ".join(f"{n + 1} = {x}" for n, x in enumerate(us))
+                + "; --card=<card>"
+            )
+        state.card(s, lead).setdefault("external", []).append(
+            {"type": "Pending", "value": value, "source": title, "side": "Enemy"}
+        )
+        prot.append(
+            f"Pending Fire Mission ({value:+d}) on {lead}, a single fire mission without Spotter and Target marker; "
+            f"becomes active in 3.7.1 [mission event, 3.7.1]"
+        )
+        return
     col = ev.get("column", 2)
     lead = max((k for k in us if s["cards"][k]["column"] == col), key=lambda k: s["cards"][k]["row"], default=None)
     if lead is None:
         prot.append(f"{title}: no US-occupied card in column {col}, no effect")
         return
-    value = ev["fire"]["value"]
     u = _event_unit(ev)
     u.update(place="max_los", spotter=True)
     pk = {"name": title, "place_vof": True, "spotted": False}
@@ -1117,6 +1241,19 @@ def _enemy_heavy_fire(s, ev, o, prot, i, without_us):
     prot.append(f"Pending Fire Mission ({value:+d}) on {lead}; becomes active in 3.7.1 [8.10 p.68, 3.7.1]")
 
 
+def _enemy_tunnels(s, ev, o, prot, i, without_us):
+    """[Vietnam M1 p.18] Tunnels event: a new random PC marker, unknown side up, on every Cleared or Secured card
+    except the centre LZ. The cards count as Cleared again only once the new marker is gone (12.1)."""
+    skip = set(ev.get("except_cards") or [])
+    cards = [k for k in cleared_cards(s) if k not in skip]
+    for k in cards:
+        s["cards"][k]["pc"] = "?"
+    prot.append(
+        "Tunnels: shuffle the unused PC markers and place one, question mark side up, on "
+        + (", ".join(cards) if cards else "no card (none is Cleared)")
+    )
+
+
 ENEMY_EVENTS = (
     (lambda i, ev: i == "evacuate", _enemy_evacuate),
     (lambda i, ev: i == "reinforcements", _enemy_reinforcements),
@@ -1132,6 +1269,7 @@ ENEMY_EVENTS = (
     (lambda i, ev: i == "fall_back", _enemy_fall_back),
     (lambda i, ev: i == "shifting_lines", _enemy_shifting_lines),
     (lambda i, ev: i == "counter_attack", _enemy_counter_attack),
+    (lambda i, ev: i == "tunnels", _enemy_tunnels),
 )
 
 

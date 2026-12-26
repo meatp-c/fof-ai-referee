@@ -40,14 +40,20 @@ def _fire_effects(s, e, c, name):
     if ext:
         bx = min(ext, key=lambda x: x[1])
         candidate.append((f"VOF {rules.VOF_NAME.get(bx[0], bx[0])} ({bx[2]})", bx[1], bx[0]))
-    if dir_:
-        bd = min(dir_, key=lambda x: x[1])
+    # L746 [Heartbreak Ridge M5 p.34, mission special rule]: fire from the other side of the crest gets the crest
+    # modifier; it is a fire effect of its own (6.4, Clarification 3), marked "crest"
+    across = [x for x in dir_ if x[4] and geometry.crest_crossed(s, x[4], e["card"])]
+    for group, crest in (([x for x in dir_ if x not in across], ()), (across, ("crest",))):
+        if not group:
+            continue
+        bd = min(group, key=lambda x: x[1])
         candidate.append(
             (
-                f"VOF {rules.VOF_NAME.get(bd[0], bd[0])} from {','.join(x[2] for x in dir_ if x[1] == bd[1])}",
+                f"VOF {rules.VOF_NAME.get(bd[0], bd[0])} from {','.join(x[2] for x in group if x[1] == bd[1])}",
                 bd[1],
                 bd[0],
             )
+            + crest
         )
     if e.get("mine_hit"):
         mw = min([x["value"] for x in c.get("external", []) if x["type"] == "Mines"] or [-4])
@@ -56,9 +62,12 @@ def _fire_effects(s, e, c, name):
         candidate.append(("Booby Trap VOF", e["booby_trap"], "Mines"))  # L709 [RULE 8.7.2 p.67]
     for sn, sz in s.get("sniper_targets", {}).items():
         if sz == name and sn in s["units"]:
-            candidate.append((f"Sniper VOF from {sn}", -3, "Sniper"))  # [RULE 7.15 p.57]
+            crest = ("crest",) if geometry.crest_crossed(s, s["units"][sn]["card"], e["card"]) else ()
+            candidate.append((f"Sniper VOF from {sn}", -3, "Sniper") + crest)  # [RULE 7.15 p.57]
     if e.get("grenade"):
-        candidate.append(("Grenade VOF (cumulative)", sum(e["grenade"]), "G"))
+        # L746: +1 only when every Grenade marker on the unit came across the crest
+        crest = ("crest",) if e.get("grenade_crest", 0) >= len(e["grenade"]) else ()
+        candidate.append(("Grenade VOF (cumulative)", sum(e["grenade"]), "G") + crest)
     if not candidate and c.get("grenade_miss"):
         candidate.append(("Grenade Miss as VOF", -1, "G"))
     return candidate
@@ -68,6 +77,8 @@ def _rows_for(s, e, c, base):
     """NCM rows for one fire effect as the base VOF [RULE 6.4 p.45, Charts & Tables 1]."""
     type_ = base[2]
     rows = [(base[0], base[1])]
+    if len(base) > 3:  # L746
+        rows.append(("Fire across the crest (mission special rule)", (s.get("crest") or {}).get("ncm", 1)))
     if c.get("grenade_miss") and base[0] != "Grenade Miss as VOF":
         rows.append(("Grenade Miss", -1))
     if fire.crossfire(s, e["card"], e["side"]):
@@ -242,8 +253,18 @@ LAT_VALUES = {
 }  # Normandy Unit Breakdown p.47: Assault TM A/P, Fire Team S/C
 
 
+def lat_values(e, lat):
+    """(VOF, range) of the generic team a unit breaks into: the chart values, or the VOF of the campaign's own teams
+    from the unit key lat_vof (Vietnam Unit Breakdown p.56: Fire Team A/S • C)."""
+    return (e.get("lat_vof") or {}).get(lat) or LAT_VALUES[lat][0], LAT_VALUES[lat][1]
+
+
 def set_lat_values(e, lat):
-    e["vof_rating"], e["range"] = LAT_VALUES[lat]
+    """A team converted by a Rally order is a generic team of the era: the grenade launchers of a squad's last two
+    steps do not come back with it [RULE 6.5 p.48: generic LATs are not tracked back to their unit; Vietnam
+    Unit Breakdown p.56: generic Fire Team A/S • C] (L794)."""
+    e["vof_rating"], e["range"] = lat_values(e, lat)
+    e.pop("grenade_launcher", None)
 
 
 def new_lat(e, lat, origin):
@@ -258,11 +279,12 @@ def new_lat(e, lat, origin):
         "steps": 1,
         "origin": origin,
         "target": None,
-        "vof_rating": LAT_VALUES[lat][0],
-        "range": LAT_VALUES[lat][1],
+        "vof_rating": lat_values(e, lat)[0],
+        "range": lat_values(e, lat)[1],
         "spotted": e.get("spotted", True),
         "type_name": lat,
         **({"deep_bunker": e["deep_bunker"]} if e.get("deep_bunker") else {}),
+        **({"lat_vof": dict(e["lat_vof"])} if e.get("lat_vof") else {}),  # L785: later conversions keep the chart
         **({"human_wave": True} if e.get("human_wave") else {}),  # [8.14] the hit rule stays with the teams
         **({"katusa": True} if e.get("katusa") else {}),  # L695: a KATUSA team stays one [Naktong M6 MSR 2]
     }  # LATs in a Deep Bunker also have no VOF
@@ -398,7 +420,7 @@ def reduce_unit(s, name, code, prot):
                 e["carries_casualties"] = 0
             e["type"], e["experience"] = lat, rules.lat_experience(lat, e)
             # [Normandy Unit Breakdown p.47, K12, E72 counter photo]: generic LAT counter values, Assault Team A • P, Fire Team S • C
-            e["vof_rating"], e["range"] = LAT_VALUES[lat]
+            e["vof_rating"], e["range"] = lat_values(e, lat)
             if e["vof_rating"] is None:
                 fire.cease_fire(e)
             commands.mark(e, rules.PINNED)
@@ -444,6 +466,9 @@ def reduce_unit(s, name, code, prot):
     else:
         new = commands.new_name(s, lat, side=e["side"], card=e["card"])
         s["units"][new] = new_lat(e, lat, name)
+        if lat == "Fire Team" and state.steps(e) == 2 and e.get("last_two_values"):
+            # the chart shows both teams of the last two steps with the squad's weapon (Vietnam p.56: A/S G! • C)
+            s["units"][new].update(e["last_two_values"])
         if code == "F" and e.get("fj_breakdown") and state.steps(e) == 2 and e.get("vof_rating") == "A":
             fj = s.get("_fj_r")
             if fj not in ("1", "2"):
@@ -478,6 +503,8 @@ def _mortar_section(s, e):
         return "US"
     if e.get("breakdown") == "mtr_sec_de":
         return "DE"
+    if e.get("breakdown") == "mtr_sec_vn":
+        return "VN"
     if e.get("side") == "Enemy" and e.get("type_name") == "82mm Mtr Sec":
         return "NK"
     return None
@@ -542,9 +569,13 @@ def last_step_conversion(s, name, prot, pin=True):
                     s["units"][new2][_k] = True
             if not e["ammo"].get("points") and not e.get("out_of_ammo"):
                 s["units"][new2]["ammo_empty"] = True
-        prot.append(
-            f"{new2}: {' • '.join(str(v) for v in e['last_step_values'].values()) if isinstance(e['last_step_values'], dict) else e['last_step_values']} with the remaining ammo [Normandy p.48, 7.18.1B]"
+        lv = e["last_step_values"]
+        rating = (
+            f"{lv.get('vof_rating') or s['units'][new2].get('vof_rating')}{' G!' if lv.get('grenade_launcher') else ''}"
+            if isinstance(lv, dict)
+            else lv
         )
+        prot.append(f"{new2}: {rating} with the remaining ammo [Normandy p.48, 7.18.1B]")
     remove_from_play(
         s,
         name,
@@ -581,6 +612,20 @@ def breakdown_step(s, name, code, prot):
                 f"last step becomes {team_name} (G! • C-V, ammo {(team.get('ammo') or {}).get('points')}) [Naktong p.44, 7.18.1B]",
                 successor=team_name,
             )
+        elif kind == "VN":
+            # [Vietnam CSR 2 p.14] the last step of the section is one of its 1-step mortar teams (2/81mm TM, G!)
+            team_name = mortar_team_name(s, ("2/81mm TM", "1/81mm TM"))
+            team = mortar_team(s, e, team_name)
+            team["status"] = [rules.PINNED]
+            team["radio"] = [dict(g) for g in comms.radios_of(e)]
+            e["radio"] = []
+            s["units"][team_name] = team
+            remove_from_play(
+                s,
+                name,
+                prot,
+                f"last step becomes {team_name} (G! • C-V, ammo {(team.get('ammo') or {}).get('points')}); smoke and illumination are lost [Vietnam CSR 2 p.14, p.56]",
+            )
         elif kind == "DE":
             team = mortar_team_de(s, e, "2/81mm Mtr")
             team["status"] = [rules.PINNED]
@@ -608,7 +653,7 @@ def breakdown_step(s, name, code, prot):
                 f"last step becomes 1-step Mortar Team {team_name} (G! • C-L, ammo {(team.get('ammo') or {}).get('points')}) [CSR 2 p.13]",
             )
         return True
-    if code not in ("F", "A") or (kind in ("DE", "NK") and state.steps(e) != 2):
+    if code not in ("F", "A") or (kind in ("DE", "NK", "VN") and state.steps(e) != 2):
         return False  # [CSR 4 p.14, Naktong p.44] a first-step hit gives a generic team
     if kind == "NK":
         # [Naktong p.44] last two steps: 1/x Mtr on its Fire Team side, the last step 2/x Mtr
@@ -619,6 +664,17 @@ def breakdown_step(s, name, code, prot):
         s["units"][team_name] = team
         prot.append(
             f"{name}: one step becomes {team_name} on the Fire Team side (S • C), Pinned, ammo {ammo_pts} [Naktong p.44, 7.18.1B]"
+        )
+        return True
+    if kind == "VN":
+        # [Vietnam p.56 Unit Breakdown] last two steps: 1/81mm TM on its Fire Team side and 2/81mm TM, each with the
+        # ammo the section carried (CSR 2: it is not split between them)
+        team_name = mortar_team_name(s, ("1/81mm TM", "2/81mm TM"))
+        team = mortar_team(s, e, team_name)
+        team["status"] = [rules.FIRE_TEAM_SIDE, rules.PINNED]
+        s["units"][team_name] = team
+        prot.append(
+            f"{name}: one step becomes {team_name} on the Fire Team side (A/S • C), Pinned, with the same ammo ({ammo_pts}) [Vietnam CSR 2 p.14, p.56]"
         )
         return True
     if kind == "US":
@@ -650,7 +706,11 @@ def mortar_team_name(s, order_of):
 
 def mortar_team(s, section, team_name):
     """1-step Mortar Team from the Section: values from the setup data (CSR 2), ammo as the Section (7.18.1B)."""
-    team = copy.deepcopy(s.get("setup_units", {}).get(team_name) or s.get("reserve_units", {}).get("1/Mtr", {}))
+    team = copy.deepcopy(
+        s.get("setup_units", {}).get(team_name)
+        or s.get("reserve_units", {}).get(team_name)
+        or s.get("reserve_units", {}).get("1/Mtr", {})
+    )
     team.update(
         card=section["card"],
         area=section.get("area", "open"),
@@ -735,7 +795,9 @@ def cmd_hit(s, args):
     if len(args) < 2:
         raise rules.Violation("hit <unit> <HIT|PIN|MISS> [letters] (L118)")
     name, result = args[0], args[1].upper()
-    effect = args[2].upper() if len(args) > 2 else ""
+    effect = "".join(args[2:]).upper()  # L754: 'P L' is 'PL'; a second word was dropped without a message
+    if len(effect) > 2:
+        raise rules.Violation(f"Hit Effects show one or two letters, not '{effect}' [RULE 6.4.3 p.47]")
     if result not in ("HIT", "PIN", "MISS"):
         raise rules.Violation("Result must be HIT, PIN or MISS")
     e = state.unit(s, name)
@@ -1145,7 +1207,7 @@ def _capture_casualties(s, captive, prot):
         prot.append(f"{captive['card']}: {n_cas} enemy Casualties captured, remove marker [3.5.1, 8.15.1]")
         campaign.book_xp(
             s,
-            n_cas * (campaign.xp_table(s, "enemy_casualty_step") or 1),
+            n_cas * campaign.captured_points(s),
             f"{n_cas} enemy Casualties captured ({captive['card']})",
             prot,
         )

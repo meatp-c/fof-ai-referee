@@ -44,6 +44,20 @@ def secured_for_reattempt(s, k):
     return k in snap and is_cleared(s, k)
 
 
+def captured_points(s):
+    """Points per captured enemy casualty step: its own table line where capturing scores more than inflicting
+    (Vietnam p.13: inflicted and captured scores 2 per step), else the casualty line."""
+    return xp_table(s, "captured_casualty_step") or xp_table(s, "enemy_casualty_step") or 1
+
+
+def xp_uncaptured(s, n, card_id, prot):
+    """[Vietnam p.13] Inflicted but not captured scores 1 per step: casualties the enemy evacuates
+    or that still lie on the map at the end of the attempt. Only where the table has the line."""
+    points = xp_table(s, "uncaptured_casualty_step")
+    if points and n:
+        book_xp(s, n * points, f"{n} enemy Casualties inflicted, not captured ({card_id})", prot)
+
+
 def campaign_objective_status(s):
     zr = s["objective_rules"]
     if "defend_secure" in zr:
@@ -64,6 +78,10 @@ def campaign_objective_status(s):
         open_ = [k for k in ks if not is_cleared(s, k)]
         ok &= not open_
         parts.append(f"Row {r} " + ("cleared" if not open_ else "open (" + ", ".join(open_) + ")"))
+    if zr.get("clear_min"):  # a number of Cleared cards anywhere on the map (Vietnam missions 1 and 7A)
+        n = sum(is_cleared(s, k) for k, c in s["cards"].items() if not c.get("outside") and not c.get("staging"))
+        ok &= n >= zr["clear_min"]
+        parts.append(f"{n} of {zr['clear_min']} cards cleared")
     return ok, "; ".join(parts)
 
 
@@ -91,7 +109,14 @@ def xp_mission_end(s, prot):
                     book_xp(s, tab[special[k][0]], f"{special[k][1]} ({k})", prot)
                 assigned.append(k)
             continue
-        if is_cleared(s, k):
+        if is_cleared(s, k) and "cleared_card" in tab:
+            # points by the count of Cleared cards, whatever their PC letter: a higher rate over a threshold
+            over = tab.get("cleared_card_over") or {}
+            n = len(assigned) + 1
+            points = over["points"] if over and n > over["over"] else tab["cleared_card"]
+            book_xp(s, points, f"Card {k} cleared ({n}.)", prot)
+            assigned.append(k)
+        elif is_cleared(s, k):
             pc = s["pc_start"][k]
             book_xp(
                 s,
@@ -100,6 +125,10 @@ def xp_mission_end(s, prot):
                 prot,
             )
             assigned.append(k)
+    for k, c in sorted(s["cards"].items()):
+        if c.get("casualties_enemy") and xp_table(s, "uncaptured_casualty_step"):
+            xp_uncaptured(s, c["casualties_enemy"], k, prot)
+            c["casualties_enemy"] = 0  # scored once, also over a Reattempt
     xp_bunkers(s, prot)
 
 
@@ -156,7 +185,15 @@ def replacement_text(k, casualties):
             f" ({k['replacement_note']})" if k.get("replacement_note") else ""
         )
     vet = casualties // per if per else 0
-    return f"replacements {green} Green plus {vet} Veteran ({casualties} casualty steps over the whole mission, 1 per {per or '-'}) [12.4 p.81]"
+    text = f"replacements {green} Green plus {vet} Veteran ({casualties} casualty steps over the whole mission, 1 per {per or '-'}) [12.4 p.81]"
+    if k.get("veteran_steps_removed"):
+        # [Vietnam CSR 3 p.14] two Veteran steps leave after every mission, before reconstitution and promotion
+        text = (
+            f"first remove {k['veteran_steps_removed']} Veteran steps (before reconstitution and promotion), then "
+            + text.replace("replacements", "replacements at most")
+            + (f" ({k['replacement_note']})" if k.get("replacement_note") else "")
+        )
+    return text
 
 
 def campaign_mission_end(s, prot):
@@ -1095,9 +1132,24 @@ def cmd_reconstitute(s, args):
     o = options.parse_opts(args[1:])
     lats = options.list_option(o, "--from")
     # L725 [RULE 12.4 p.81]: Green Replacement steps also rebuild a unit that left play (no LAT needed)
-    repl = int(options.text_opt(o, "--replacement", _usage("reconstitute")) or 0)
+    green = int(options.text_opt(o, "--replacement", _usage("reconstitute")) or 0)
+    # L747 [RULE 12.4 p.81]: one Veteran Replacement step per four casualty steps of the mission
+    vet = int(options.text_opt(o, "--veteran", _usage("reconstitute")) or 0)
+    if green < 0 or vet < 0:
+        raise rules.Violation("--replacement and --veteran take a number of steps, 0 or more")
+    repl = green + vet
     if not lats and not repl:
-        raise rules.Violation("Specify --from=<LAT>[,<LAT>..] and/or --replacement=<n>")
+        raise rules.Violation("Specify --from=<LAT>[,<LAT>..], --replacement=<n> and/or --veteran=<n>")
+    if vet:
+        per = s.get("campaign", {}).get("veteran_per_casualties", 4)
+        due = s.get("us_casualties_total", 0) // per if per else 0
+        used = s.get("veteran_replacements_used", 0)
+        if used + vet > due:
+            raise rules.Violation(
+                f"{vet} Veteran Replacement step(s) asked, {due - used} left: {due} for "
+                f"{s.get('us_casualties_total', 0)} casualty steps of the mission (1 per {per or '-'}), {used} used "
+                f"[RULE 12.4 p.81]"
+            )
     if len(set(lats)) != len(lats):  # a LAT named twice counted twice, then a KeyError
         raise rules.Violation(f"--from names a LAT more than once: {', '.join(lats)}")
     for t in lats:
@@ -1130,7 +1182,9 @@ def cmd_reconstitute(s, args):
         if len(lats) + repl > maxst:
             raise rules.Violation(f"{n} has at most {maxst} steps")
         e = copy.deepcopy(orig)
-        card = s["units"][lats[0]]["card"] if lats else "S1"
+        # L799: a unit rebuilt from Replacements alone joins the Staging Area, on a map without one the CO HQ
+        staging = next((k for k, c in s["cards"].items() if c.get("staging") and not c.get("heli_area")), None)
+        card = s["units"][lats[0]]["card"] if lats else staging or s["units"].get("CO HQ", {}).get("card") or "S1"
         e.update(card=card, area="open", status=[], steps=len(lats) + repl, target=None)
         for key in ("skills", "skills_note"):  # Skill markers of the setup went with the old unit (12.7)
             e.pop(key, None)
@@ -1164,7 +1218,8 @@ def cmd_reconstitute(s, args):
         levels = (
             [old_level] * old_steps
             + [s["units"][t].get("experience", "Green") if s["units"][t].get("guard_return") else "Green" for t in lats]
-            + ["Green"] * repl
+            + ["Green"] * green
+            + ["Veteran"] * vet
         )
         derived = experience_from_steps(levels)  # [RULE 12.6 p.82]
         if derived:
@@ -1180,9 +1235,12 @@ def cmd_reconstitute(s, args):
         del s["units"][t]  # merged into the reconstituted unit (3.9 step 3), not a removal from play
     if lats:
         prot.append(f"used up: {', '.join(lats)}")
-    if repl:
-        e["replacement_steps"] = e.get("replacement_steps", 0) + repl
-        prot.append(f"{repl} Green Replacement step(s), not promotable with Experience Points [12.2, 12.4 p.81]")
+    if green:
+        e["replacement_steps"] = e.get("replacement_steps", 0) + green
+        prot.append(f"{green} Green Replacement step(s), not promotable with Experience Points [12.2, 12.4 p.81]")
+    if vet:
+        s["veteran_replacements_used"] = s.get("veteran_replacements_used", 0) + vet
+        prot.append(f"{vet} Veteran Replacement step(s) (lightly wounded men returning) [12.4 p.81]")
     state.save_state(s, "Reconstitution: " + "; ".join(prot), "3.9 p.17, 12.6 p.82")
     if s.get("mission_end"):
         state.MARKER_NOTES.clear()  # the mission is over: the fire of the used-up teams needs no marker lines
@@ -1234,6 +1292,9 @@ def between_missions(s, args):
             if e["side"] != "US" or state.is_lat(e):
                 continue
             was_ft = state.fire_team_side(e)
+            # L797 [RULE 12.4 p.81]: every step of a unit has the unit's level after the mission; the step mix of the
+            # setup (experience pool) ends with the mission
+            e.pop("step_levels", None)
             e["status"] = [x for x in e["status"] if x != rules.FIRE_TEAM_SIDE]
             for key in ("ooa_flip", "ooa_fallback", "out_of_ammo"):
                 e.pop(key, None)
@@ -1391,6 +1452,50 @@ def apply_company(setup, rec):
     return notes
 
 
+def rotate_home(s, args):
+    """campaign rotate <unit> [--replacement=1]: rotation in the Between Mission Sequence (L798, Vietnam CSR 3). Without
+    the option one of the Veteran steps that leave 'before reconstitution and promotion'; every step counts as its
+    unit's level (12.4). With --replacement=1 the Green Replacement that 'must replace a Line or Veteran PLT HQ unit'
+    after reconstitution and promotion."""
+    due = s.get("campaign", {}).get("veteran_steps_removed", 0)
+    if not due or not s.get("between"):
+        raise rules.Violation(
+            "campaign rotate: only in the Between Mission Sequence of a campaign with rotation [CSR 3]"
+        )
+    rules.need([a for a in args[:1] if not a.startswith("--")], 1, _usage("campaign"))
+    n, o = args[0], options.parse_opts(args[1:])
+    e = state.unit(s, n)
+    if "--replacement" in o:
+        if e.get("level") != "PLT" or e.get("experience") not in ("Line", "Veteran"):
+            raise rules.Violation(f"{n} is not a Line or Veteran PLT HQ [CSR 3]")
+        if s.get("plt_hq_replaced"):
+            raise rules.Violation(f"The Green Replacement already took over {s['plt_hq_replaced']} [CSR 3]")
+        prot = [
+            f"{n}: a Green Replacement takes over the {e['experience']} PLT HQ; Green, no promotion [CSR 3, 12.2 p.81]"
+        ]
+        e.update(experience="Green", replacement_steps=1)
+        s["plt_hq_replaced"] = n
+        s.setdefault("new_hq", []).append(n)
+    else:
+        if e["side"] != "US" or e.get("experience") != "Veteran" or state.is_lat(e) or e.get("attachment"):
+            raise rules.Violation(
+                f"{n} is not a Veteran unit of the company; every step counts as its unit's level [CSR 3, RULE 12.4 p.81]"
+            )
+        done = s.get("veteran_steps_rotated", 0)
+        if done >= due:
+            raise rules.Violation(f"{due} Veteran step(s) have already left [CSR 3]")
+        s["veteran_steps_rotated"] = done + 1
+        if state.steps(e) > 1:
+            e["steps"] = state.steps(e) - 1
+            prot = [f"{n}: one Veteran step rotates home, {e['steps']} step(s) left ({done + 1} of {due}) [CSR 3]"]
+        else:
+            del s["units"][n]
+            s.setdefault("removed_from_play", []).append(n)
+            prot = [f"{n}: the Veteran step rotates home, the unit leaves the roster ({done + 1} of {due}) [CSR 3]"]
+    state.save_state(s, "; ".join(prot), "12.2 p.81")
+    briefing.print_board(prot, s)
+
+
 def cmd_campaign(s, args):
     k = s.get("campaign")
     if not k:
@@ -1398,6 +1503,8 @@ def cmd_campaign(s, args):
         return
     if args and args[0] == "between":
         return between_missions(s, args[1:])
+    if args and args[0] == "rotate":
+        return rotate_home(s, args[1:])
     if args and args[0] == "company":
         return company_export(s, args[1:])
     print(

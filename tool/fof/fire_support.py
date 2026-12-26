@@ -80,7 +80,7 @@ def _cff_connection(s, observer_unit, name, key):
                 f"{name} calls over the CO TAC Net, the CO HQ relays; no connection to {co}: {v} [RULE 7.16.1 p.58]"
             ) from None
     elif observer_unit.get("level") == "CO" and state.radio_active(s) and not s.get("co_always_in_comm"):
-        if not comms.radios_of(observer_unit, "SCR300", "BN TAC"):
+        if not comms.radios_of(observer_unit, None, "BN TAC"):
             raise rules.Violation(f"{name} calls over the BN TAC Net and needs its SCR300 [RULE 7.16.1 p.58]")
 
 

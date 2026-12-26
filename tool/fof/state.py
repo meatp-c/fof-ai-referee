@@ -219,6 +219,25 @@ def _marker_summary(s, fire):
     return out
 
 
+def point_blank_vof(s: GameState) -> dict[str, tuple[tuple[str, int] | None, tuple[str, int] | None]]:
+    """Per card (best friendly, best enemy) Point Blank VOF as (type, value), also where 6.2.1b places no marker for
+    it because a VOF on the whole card is at least as good (L747)."""
+    from . import fire
+
+    out = {}
+    with fire.cached(s):
+        for k in s["cards"]:
+            entries = fire.vof_entries(s, k)
+            by_us = [x for x in entries if x[3] == "Enemy"]
+            by_enemy = [x for x in entries if x[3] == "US"]
+            if by_us or by_enemy:
+                out[k] = (
+                    min(by_us, key=lambda x: x[1])[:2] if by_us else None,
+                    min(by_enemy, key=lambda x: x[1])[:2] if by_enemy else None,
+                )
+    return out
+
+
 def underlying_vof(s: GameState) -> dict[str, dict[tuple[str, int], list[str]]]:
     """Per card the VOF from outside that lies beneath the top marker: {(type, value): [sources]}."""
     from . import fire
@@ -345,6 +364,8 @@ def marker_changes(old, new):
     lines = []
     keep_weaker = "options" in new and option(new, "U46_weaker_vof_marker_stays")
     keep_old, keep_new = (underlying_vof(old), underlying_vof(new)) if keep_weaker else ({}, {})
+    # L747 (U46): the Point Blank markers lie there too when a VOF on the whole card is at least as good
+    pb_old, pb_new = (point_blank_vof(old), point_blank_vof(new)) if keep_weaker else ({}, {})
     ma, mb = mutual_pdfs(old), mutual_pdfs(new)
     edges = pdf_edges(new)
     for x, y in sorted(mb - ma):
@@ -367,9 +388,11 @@ def marker_changes(old, new):
         if tuple(sorted(pdf_edge(old, x, y))) in ma:
             continue  # a shared marker is handled above; with a card in between x has its own marker (L729)
         lines.append(f"PDF from {x} to {y}: nobody fires along it any more, remove the PDF marker [6.1.2]")
-    for k in sorted(set(a) | set(b)):
+    for k in sorted(set(a) | set(b) | set(pb_old) | set(pb_new)):
         va, ca, ua, ea = a.get(k, (None, False, None, None))
         vb, cb, ub, eb = b.get(k, (None, False, None, None))
+        if keep_weaker:
+            (ua, ea), (ub, eb) = pb_old.get(k, (None, None)), pb_new.get(k, (None, None))
         for where, x, y in (
             ("", va, vb),
             (" upper right (friendly Point Blank)", ua, ub),
@@ -378,10 +401,13 @@ def marker_changes(old, new):
             if x == y:
                 continue
             rule = " [6.2.1b]" if where else " (strongest VOF counts) [6.2.2, FM1 p.44]"
+            if where and y and vb and y[1] >= vb[1]:
+                # L747 (U46): 6.2.1b needs no marker here; the table convention keeps it for the overview
+                rule += f"; lies beneath {name(vb)}, which counts (marker kept for the overview)"
             if y is None:
                 lines.append(f"{k}: remove the VOF marker{where} ({name(x)})")
             elif x is None:
-                lines.append(f"{k}: VOF marker{where} {name(y)}" + (" [6.2.1b]" if where else ""))
+                lines.append(f"{k}: VOF marker{where} {name(y)}" + (rule if where else ""))
             elif not where and keep_weaker and x in keep_new.get(k, {}):
                 # U46 (V49): the old source still fires, its marker stays and the stronger one is added
                 lines.append(
@@ -405,8 +431,17 @@ def marker_changes(old, new):
             if v in tops or tops[1] is None:
                 continue  # that change is the marker line above
             gone = v in before
+            who = ", ".join((before if gone else after)[v])
+            if keep_weaker:
+                # L800 (U46, V49): the weaker marker lies next to the stronger one, so it is placed or taken away
+                lines.append(
+                    f"{k}: remove the VOF marker {name(v)} ({who}) lying next to {name(tops[1])} [6.2.2]"
+                    if gone
+                    else f"{k}: add the VOF marker {name(v)} ({who}) next to {name(tops[1])}, which counts [6.2.2]"
+                )
+                continue
             lines.append(
-                f"{k}: beneath the {name(tops[1])} marker {name(v)} ({', '.join((before if gone else after)[v])}) "
+                f"{k}: beneath the {name(tops[1])} marker {name(v)} ({who}) "
                 + ("no longer applies" if gone else "now applies as well")
                 + " (no marker change) [6.2.2]"
             )
@@ -446,15 +481,20 @@ def marker_table(old, new, lines):
         if k in new["cards"]:
             vof.setdefault(k, []).append(re.sub(r" \[[^\]]*\]| \(strongest VOF counts\)", "", rest))
     b, snipers = marker_summary(new), sniper_vof_cards(new)
-    below = underlying_vof(new) if "options" in new and option(new, "U46_weaker_vof_marker_stays") else {}
+    keep_weaker = "options" in new and option(new, "U46_weaker_vof_marker_stays")
+    below = underlying_vof(new) if keep_weaker else {}
+    point_blank = point_blank_vof(new) if keep_weaker else {}
 
     def card_row(k):
         top, cf, us, en = b.get(k, (None, False, None, None))
+        if keep_weaker:  # L747: the Point Blank markers stay beneath a whole-card VOF that is at least as good
+            us, en = point_blank.get(k, (None, None))
+        beneath = {v: " (beneath)" if top and v and v[1] >= top[1] else "" for v in (us, en)}
         lies = (
             ([name(top)] if top else [])
             + [name(v) for v in sorted(below.get(k, {}))]  # weaker markers that stay next to the top one (V49)
-            + ([f"upper right {name(us)}"] if us else [])
-            + ([f"lower left {name(en)}"] if en else [])
+            + ([f"upper right {name(us)}{beneath[us]}"] if us else [])
+            + ([f"lower left {name(en)}{beneath[en]}"] if en else [])
             + (["Sniper -3"] if k in snipers else [])
             + (["Crossfire"] if cf else [])
         )
@@ -751,9 +791,9 @@ def countermix_count(s: GameState, name: str) -> int:
 
 
 def card_id(r: int, c: int) -> str:
-    """Card id of row r, column c: '23'; negative columns (map extension to the left) get an 'm': row 2, column -1 is
-    '2m1'. Columns from 10 on are plain digits ('210')."""
-    return f"{r}{c}" if c >= 0 else f"{r}m{abs(c)}"
+    """Card id of row r, column c: '23'; negative rows and columns (map extension downwards and to the left) get an
+    'm': row 2, column -1 is '2m1', row -1, column 5 is 'm15' (L796). Columns from 10 on are plain digits ('210')."""
+    return (f"{r}" if r >= 0 else f"m{abs(r)}") + (f"{c}" if c >= 0 else f"m{abs(c)}")
 
 
 def us_front(s: GameState) -> int:

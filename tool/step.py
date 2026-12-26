@@ -129,6 +129,18 @@ def turn_of(game_dir):
         return None
 
 
+def copy_segment_snapshot(real, probe):
+    """L755: leaving the Combat Effects Segment, the marker table compares with the snapshot of its start (_ce_start);
+    without that file the probe left out every VOF change of the segment."""
+    try:
+        num = json.loads((real / "game_state.json").read_text(encoding="utf-8")).get("_ce_start")
+    except (OSError, ValueError):
+        return
+    snap = real / "history" / f"{num}.json"
+    if num is not None and snap.exists():
+        shutil.copy2(snap, probe / "history" / snap.name)
+
+
 def main():
     opts = parse_args(sys.argv[1:])
     cmds = read_commands(sys.stdin.read())
@@ -146,6 +158,8 @@ def main():
         )
         shutil.copytree(real, probe, ignore=None if needs_history else shutil.ignore_patterns("history"))
         (probe / "history").mkdir(exist_ok=True)
+        if not needs_history:
+            copy_segment_snapshot(real, probe)
         for c in cmds:
             rc, out = run(c, probe)
             v = verdict(rc, out)

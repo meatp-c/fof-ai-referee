@@ -396,16 +396,15 @@ def cmd_note(s, args):
     briefing.print_board([text], s)
 
 
-def _random_column(cards, rng, column, drawn):
-    """One R# of the given column from a full deck (cards are not used up). Columns above 12 are not printed: two
-    cards, R7 and R2, value (R2 - 1) * 7 + R7, redrawn while it exceeds the column."""
-    numbers = sorted(k for k in cards if str(k).isdigit())
+def _random_column(cards, pick, column, drawn):
+    """One R# of the given column; pick() draws one card number (the virtual deck, L762). Columns above 12 are not
+    printed: two cards, R7 and R2, value (R2 - 1) * 7 + R7, redrawn while it exceeds the column."""
     while True:
         if column <= 12:
-            no = rng.choice(numbers)
+            no = pick()
             drawn.append(f"#{no} R{column}")
             return cards[no]["random"][str(column)]
-        a, b = rng.choice(numbers), rng.choice(numbers)
+        a, b = pick(), pick()
         value = (cards[b]["random"]["2"] - 1) * 7 + cards[a]["random"]["7"]
         drawn.append(f"#{a} R7 + #{b} R2 = {value}")
         if value <= column:
@@ -415,11 +414,9 @@ def _random_column(cards, rng, column, drawn):
 def cmd_sequence(s, args):
     """sequence <item,item,..> [<R#> ..] [--draw]: a random order from R# draws. Scheme: the first number is read in
     the column of the list length and picks from the whole list, the next one in the column one lower picks from the
-    rest, and so on; the last item follows. --draw takes the numbers from the action card data (full deck for
-    every draw); without it the player's draws are given. The result is noted in the log (L681)."""
-    import random
-
-    from . import vehicles
+    rest, and so on; the last item follows. --draw takes the numbers from the virtual Action Deck (deck.py: discard
+    pile, reshuffle card); without it the player's draws are given. The result is noted in the log (L681)."""
+    from . import deck, vehicles
 
     words = [a for a in args if not a.startswith("--")]
     rules.need(words, 1, _usage("sequence"))
@@ -434,8 +431,7 @@ def cmd_sequence(s, args):
             raise rules.Violation(
                 "sequence --draw needs the action card data (data/action_cards.json); give the R# instead"
             )
-        rng = random.SystemRandom()
-        numbers = [_random_column(cards, rng, col, drawn) for col in columns]
+        numbers = [_random_column(cards, lambda: deck.draw(1, cards)[0][0], col, drawn) for col in columns]
     else:
         numbers = [rules.int_value(x, "sequence <R#>") for x in words[1:]]
         if len(numbers) != len(columns):
@@ -450,7 +446,7 @@ def cmd_sequence(s, args):
         order.append(rest.pop(v - 1))
     order += rest
     text = f"Order by R# ({', '.join(f'R{c}={v}' for c, v in zip(columns, numbers))}): {', '.join(order)}" + (
-        f"; drawn from the full deck: {', '.join(drawn)}" if drawn else ""
+        f"; drawn from the virtual deck: {', '.join(drawn)}" if drawn else ""
     )
     state.save_state(s, "NOTE: " + text, None)
     briefing.print_board([text], s)
@@ -734,21 +730,29 @@ def cmd_extend(s, args):
         v["row"] == r and v["column"] == c and not v.get("staging") for v in s["cards"].values()
     ):  # a Staging Area card in the way moves down below the new row (defensive missions, see below)
         raise rules.Violation(f"Card at row {r} column {c} already exists")
-    staging_rows = [v["row"] for v in s["cards"].values() if v.get("staging")]
+    staging_rows = [v["row"] for v in s["cards"].values() if v.get("staging") and not v.get("heli_area")]
     shift = 0
+    if r < -3 or c < -3 or (r < 0 and not s.get("no_staging")):
+        # L787, L796: three rings to the left and, on a map without Staging Area, below (ids '6m1', 'm15')
+        raise rules.Violation(f"Row {r} column {c}: rows below -3 and columns left of -3 are not supported")
     if defense.defensive(s) and r < geometry.first_card_row(s):
         # Naktong M3 'Flanks are Open': 'add a new row below Row 1'; the Staging Area stays below the map (2.5)
         if r < geometry.first_card_row(s) - 1:
             raise rules.Violation(f"New rows below the map one at a time: next is row {geometry.first_card_row(s) - 1}")
         shift = max(staging_rows) - r + 1 if staging_rows and max(staging_rows) >= r else 0
-    elif r <= (max(staging_rows) if staging_rows else 1):
+    elif not s.get("no_staging") and r <= (max(staging_rows) if staging_rows else 1):
         raise rules.Violation("No extension behind the Staging Area")
     if not any(
         abs(v["row"] - r) <= 1 and abs(v["column"] - c) <= 1 for v in s["cards"].values() if not v.get("staging")
     ):
         raise rules.Violation("Extension only adjacent to existing cards")
     columns = [v["column"] for v in s["cards"].values() if not v.get("outside") and not v.get("staging")]  # L744
-    outside = r > state.top_row(s) or c < min(columns) or c > max(columns)
+    outside = (
+        r > state.top_row(s)
+        or c < min(columns)
+        or c > max(columns)
+        or (bool(s.get("no_staging")) and r < geometry.first_card_row(s))
+    )
     limit = s.get("extend_front_rows")
     if limit is not None and (c < min(columns) or c > max(columns) or r > state.top_row(s) + limit or r < 1):
         raise rules.Violation(
@@ -899,6 +903,14 @@ def objective_foxholes(s, objectives, args, prot):
 
     if c["row"] not in spec["rows"] or c.get("outside"):
         raise rules.Violation(f"Foxholes only on rows {', '.join(map(str, spec['rows']))} [{spec['rule']}]")
+    if spec.get("occupied"):  # L749: one Foxholes marker on each US-occupied card, set the units up first
+        if not state.units_on(s, card_id, "US"):
+            raise rules.Violation(f"Foxholes only on US-occupied cards; {card_id} holds no unit yet [{spec['rule']}]")
+        if foxholes([c]) + k > spec["per_card"]:
+            raise rules.Violation(f"At most {spec['per_card']} Foxholes per card [{spec['rule']}]")
+        for _ in range(k):
+            prot.append(f"Foxholes marker {commands.new_cover_marker(s, card_id, 'Foxholes', 1)} (+1) on {card_id}")
+        return
     if foxholes([c]) + k > spec["per_card"]:
         raise rules.Violation(
             f"At most {spec['per_card']} Foxholes per card; {card_id} has {foxholes([c])} [{spec['rule']}]"
@@ -913,9 +925,39 @@ def objective_foxholes(s, objectives, args, prot):
     prot.append(f"Foxholes on rows {spec['rows']}: {total + k} of {spec['total']}")
 
 
+def objective_bunker(s, objectives, args, prot):
+    """objective bunker <card> <card it faces>: the Bunker of a Defensive Mission before turn 1 (bunker_setup: rows,
+    total, value, capacity). [RULE 5.3.2 p.37]: the marker holds a limited number of steps and its arrow, set when it
+    is placed, is the only direction its occupants fire in."""
+    spec = s.get("bunker_setup")
+    usage = "objective bunker <card> <card the arrow points to>"
+    if not spec:
+        raise rules.Violation("This mission places no Bunker")
+    rules.need(args, 3, usage)
+    card_id, toward = args[1], args[2]
+    c = state.card(s, card_id)
+    state.card(s, toward)
+    if c["row"] not in spec["rows"] or c.get("outside") or c.get("staging"):
+        raise rules.Violation(f"Bunker only on rows {', '.join(map(str, spec['rows']))} [{spec['rule']}]")
+    placed = [k for k, x in s["cards"].items() for cv in x.get("cover", []) if cv.get("setup_bunker")]
+    if len(placed) >= spec.get("total", 1):
+        raise rules.Violation(f"Bunker already placed on {', '.join(placed)} [{spec['rule']}]")
+    d = geometry.direction(s, card_id, toward)
+    if d == (0, 0):
+        raise rules.Violation(f"{usage}: the arrow points to another card [5.3.2 p.37]")
+    v = spec.get("value", s.get("cover_values", {}).get("Bunker", 3))
+    cv = commands.add_cover_marker(s, card_id, "Bunker", v)
+    cv.update(capacity=spec.get("capacity", 4), direction=list(d), setup_bunker=True)
+    prot.append(
+        f"Bunker marker {cv['id']} (+{v}, {cv['capacity']} steps) on {card_id}, arrow towards {toward}: units inside "
+        f"fire only in this direction and not at Point Blank [5.3.2 p.37, {spec['rule']}]"
+    )
+
+
 OBJECTIVE_KINDS = {
     "fpf": objective_fpf,
     "foxholes": objective_foxholes,
+    "bunker": objective_bunker,
     "fortify": objective_fortify,
     "phaseline": objective_phaseline,
     "route": objective_route,
@@ -969,7 +1011,7 @@ def objective_card(s, objectives, kind, card_id, prot):
     prot.append(f"{OBJECTIVE_NAMES[kind]} on {card_id}")
 
 
-VALUE_FIELDS = ("vof_rating", "range", "ft_vof", "ft_range", "experience", "steps")
+VALUE_FIELDS = ("vof_rating", "range", "ft_vof", "ft_range", "experience", "steps", "lat_vof")
 
 
 def cmd_values(s, args):
@@ -1001,6 +1043,8 @@ def cmd_values(s, args):
             v2 = rules.int_value(v, "set <unit> steps=<n>")
             if v2 < 1:
                 raise rules.Violation(f"steps={v2}: at least 1 step")
+        elif k == "lat_vof":  # L795: VOF of the generic Fire Team the unit turns into (campaign breakdown chart)
+            v2 = {"Fire Team": v}
         else:
             v2 = v
         e[k] = v2
@@ -1041,8 +1085,26 @@ def setup_net(s, n, e, o, prot):
     )
 
 
+def setup_mortar_option(s, o, prot):
+    """[Vietnam CSR 2 p.14] Before each mission the player picks the 81mm mortar section or the 4th Platoon: the
+    units of the choice come from the setup key mortar_options, those of the other choice leave."""
+    choice = o["--mortar"]
+    if choice not in s["mortar_options"]:
+        raise rules.Violation("--mortar=" + "|".join(s["mortar_options"]))
+    for other, units in s["mortar_options"].items():
+        for name in units:
+            if other != choice:
+                s["units"].pop(name, None)  # a setup choice, not a removal from play
+            elif name not in s["units"]:
+                s["units"][name] = copy.deepcopy(units[name])
+    s["mortar_choice"] = choice
+    prot.append(f"CSR 2: {', '.join(s['mortar_options'][choice])} take part in this mission [CSR 2 p.14]")
+
+
 def setup_mortar(s, n, e, o, prot):
     """--mortar=section|teams: the 60mm Mortar Section or three 1-step Mortar Teams [CSR 2 p.13]."""
+    if s.get("mortar_options"):
+        return setup_mortar_option(s, o, prot)
     if o["--mortar"] not in ("section", "teams"):
         raise rules.Violation("--mortar=section|teams")
     if s.get("mortar_choice") == o["--mortar"]:
@@ -1217,10 +1279,50 @@ def setup_pyro(s, n, e, o, prot):
     prot.append(f"Mission Log: {type_} = {code} [4.4.1 p.30]")
 
 
+LEVELS = {"G": "Green", "L": "Line", "V": "Veteran"}
+
+
+def setup_levels(s, n, e, o, prot):
+    """--levels=V,L,G: the experience of each step from the campaign's pool; the unit level follows table 12.6
+    [Vietnam p.12: the player distributes the pool freely, RULE 12.6 p.82]."""
+    if not s.get("experience_pool"):
+        raise rules.Violation("--levels: this mission has no experience pool to distribute")
+    if n in s["experience_pool"].get("fixed", []):
+        raise rules.Violation(f"{n} starts at a fixed experience level, it takes no steps from the pool [TO&E]")
+    levels = [LEVELS.get(x.strip().upper()[:1]) for x in options.list_option(o, "--levels")]
+    if len(levels) != state.steps(e) or None in levels:
+        raise rules.Violation(f"--levels: {state.steps(e)} level(s) for {n}, each G, L or V (e.g. --levels=V,L,G)")
+    level = campaign.experience_from_steps(levels)
+    if level is None:
+        raise rules.Violation(f"{n}: the step mix {'+'.join(x[0] for x in levels)} is not in table 12.6")
+    e["step_levels"], e["experience"] = levels, level
+    prot.append(
+        f"{n}: steps {'+'.join(x[0] for x in levels)}, experience {level} [RULE 12.6 p.82]; " + pool_status(s)[1]
+    )
+
+
+def pool_status(s):
+    """(open, text): the steps taken from the experience pool against the pool of the chosen company option."""
+    pool = s["experience_pool"]
+    total = pool["pools"].get(s.get("mortar_choice") or "", {})
+    units = {
+        n: e
+        for n, e in s["units"].items()
+        if e.get("side") == "US" and not e.get("attachment") and n not in pool.get("fixed", [])
+    }
+    used = {k: sum((e.get("step_levels") or []).count(k) for e in units.values()) for k in LEVELS.values()}
+    todo = [n for n, e in units.items() if len(e.get("step_levels") or []) != state.steps(e)]
+    text = "experience pool: " + ", ".join(f"{k} {used[k]}/{total.get(k, '?')}" for k in LEVELS.values())
+    return bool(todo) or (bool(total) and used != total), text + (
+        f"; still without levels: {', '.join(todo)}" if todo else ""
+    )
+
+
 # order of the original if-chain: net before mortar before device before assets before lines before pyro
 CAMPAIGN_SETUP_STEPS = (
     ("--net", setup_net),
     ("--mortar", setup_mortar),
+    ("--levels", setup_levels),
     ("--device", setup_device),
     ("--jeep", setup_jeep),
     ("--asset", setup_assets),
@@ -1260,10 +1362,25 @@ def campaign_setup_notes(s):
             for x in c.get("cover", [])
             if x["type"] == "Foxholes"
         )
-        if n < spec["total"]:
+        if spec.get("occupied"):
+            bare = sorted(
+                k
+                for k, c in s["cards"].items()
+                if c["row"] in spec["rows"]
+                and not c.get("staging")
+                and state.units_on(s, k, "US")
+                and not any(x["type"] == "Foxholes" for x in c.get("cover", []))
+            )
+            if bare:
+                h.append(f"Foxholes missing on {', '.join(bare)}: objective foxholes <card> 1 [{spec['rule']}]")
+        elif n < spec["total"]:
             h.append(
                 f"Foxholes {n} of {spec['total']} on rows {spec['rows']}: objective foxholes <card> <n> [{spec['rule']}]"
             )
+    if s.get("bunker_setup") and not any(
+        cv.get("setup_bunker") for c in s["cards"].values() for cv in c.get("cover", [])
+    ):
+        h.append(f"Bunker: objective bunker <card> <card the arrow points to> [{s['bunker_setup']['rule']}]")
     if "ccp" in s.get("objectives", {}) and not (
         s.get("ccp") or s["objectives"].get("ccp")
     ):  # objective ccp writes s["ccp"]
@@ -1313,26 +1430,39 @@ def check_campaign_setup(s):
         and not e.get("card")
         and (not s.get("patrol_mission") or n in (s.get("patrol") or {}).get("members", []))
     ]
-    if without:
+    if without and not s.get("air_assault"):  # a planned assault: helicopter.setup_open names them
         f.append("no starting card: " + ", ".join(without) + f" (setup <unit> <{_start_cards(s)}>)")
     if s.get("co_tac_medium") is None and "phone_lines" in s:
         f.append('CSR 1: setup "CO HQ" --net=radio|phone')
     if s.get("arty_jeep_possible") and s.get("arty_jeep_choice") is None:
         f.append('CSR 1: setup "Arty FO" --jeep=yes|no (SCR610 in the Arty Jeep)')
-    if s.get("mortar_choice") is None and s.get("reserve_units"):
+    if s.get("mortar_choice") is None and s.get("mortar_options"):
+        f.append('CSR 2: setup "CO HQ" --mortar=' + "|".join(s["mortar_options"]))
+    elif s.get("mortar_choice") is None and s.get("reserve_units"):
         f.append('CSR 2: setup "Mtr Sec" --mortar=section|teams')
+    from . import helicopter
+
+    f += helicopter.setup_open(s)
+    if s.get("experience_pool") and s.get("mortar_choice") and pool_status(s)[0]:
+        f.append(pool_status(s)[1] + " (setup <unit> --levels=V,L,G)")
     objectives = s.get("objectives", {})
     for k, t in (("primary", "Primary Objective"), ("secondary", "Secondary Objective"), ("ap", "Attack Position")):
         if k in objectives and not objectives.get(k) and not (k == "primary" and s.get("patrol_mission")):
             f.append(f"{t}: objective {({'primary': 'primary', 'secondary': 'secondary'}).get(k, k)} <card>")
     if s.get("patrol_mission"):
         f += _patrol_setup_errors(s)
+    grouped = {a for members in (s.get("fpf_groups") or {}).values() for a in members}
     f += [
         f"FPF: objective fpf <card> {a} [7.16.2D p.58]"
         for a in s.get("fpf_values") or {}
-        if a not in (s.get("fpf") or {})
+        if a not in (s.get("fpf") or {}) and a not in grouped
     ]
-    oh = [k for k, c in s["cards"].items() if not c.get("staging") and not c.get("terrain")]
+    f += [  # L749: one FPF marker per kind, the player names its firing agency
+        f"{group} FPF: objective fpf <card> <{'|'.join(members)}> [7.16.2D p.58]"
+        for group, members in (s.get("fpf_groups") or {}).items()
+        if not any(a in (s.get("fpf") or {}) for a in members)
+    ]
+    oh = [k for k, c in s["cards"].items() if not c.get("staging") and not c.get("terrain") and not c.get("face_down")]
     if oh:
         f.append("Terrain missing: " + ", ".join(sorted(oh)) + " (terrain <card> <type>)")
     nv = [

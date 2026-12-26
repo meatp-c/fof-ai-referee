@@ -204,8 +204,10 @@ def test_grenade_unit_must_be_a_spotted_enemy_on_the_target_card(board, quiet):
     s["units"]["Enemy 2"] = unit("23", side="Enemy", vof="S", target="22")
     with pytest.raises(rules.Violation, match="not an opposing unit on the target card"):
         commands.cmd_order(s, ["1st PLT HQ", "1/1", "4.2.4d", "--success=yes", "--unit=2/1"])
-    with pytest.raises(rules.Violation, match="not an opposing unit on the target card"):
+    with pytest.raises(rules.Violation, match="only Point Blank"):  # L759: the target card is the card of Enemy 2
         commands.cmd_order(s, ["1st PLT HQ", "1/1", "4.2.4d", "--success=yes", "--unit=Enemy 2"])
+    with pytest.raises(rules.Violation, match="not an opposing unit on the target card"):
+        commands.cmd_order(s, ["1st PLT HQ", "1/1", "4.2.4d", "--success=yes", "--unit=Enemy 2", "--target=22"])
     assert "grenade" not in s["units"]["2/1"] and "grenade" not in s["units"]["Enemy 2"]
     s["units"]["Enemy 3"] = unit("22", side="Enemy", vof="S", target="22", spotted=False)
     with pytest.raises(rules.Violation, match="Unspotted"):

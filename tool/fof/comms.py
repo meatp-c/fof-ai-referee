@@ -52,11 +52,20 @@ def radio_los(s: state.GameState, a: str, b: str) -> tuple[bool, str]:
     return ok, g
 
 
+def net_type(s: state.GameState, net: str = "CO TAC") -> str:
+    """Radio type of a net in this mission: the device the CO HQ carries for it (SCR536 without one). Man pack radios
+    such as the PRC25 reach every card, on and off the map [RULE 4.3.5B p.29]."""
+    co = s["units"].get(s.get("co_hq") or "", {})
+    devices = radios_of(co, None, net) or [g for e in s["units"].values() for g in radios_of(e, None, net)]
+    return devices[0]["type"] if devices else "SCR536"
+
+
 def radio_direct(
-    s: state.GameState, a_name: str, b_name: str, type_: str = "SCR536", net: str = "CO TAC"
+    s: state.GameState, a_name: str, b_name: str, type_: str | None = None, net: str = "CO TAC"
 ) -> tuple[bool, str]:
     """Direct radio link between two units: both carry a device of the net, SCR536 not under a cover marker and only with LOS."""
     a, b = s["units"][a_name], s["units"][b_name]
+    type_ = type_ or net_type(s, net)
     if not radios_of(a, type_, net):
         return False, f"{a_name} has no {type_} {net}"
     if not radios_of(b, type_, net):
@@ -82,11 +91,12 @@ def radio_link(s: state.GameState, a_name: str, b_name: str) -> tuple[bool | Non
         return None, ""
     if s.get("co_tac_medium") == "phone":
         return phone_link(s, a_name, b_name)  # [CSR 1 p.13, 4.3.4 p.28]
+    kind = net_type(s)
     for n, e in ((a_name, a), (b_name, b)):
-        if not radios_of(e, "SCR536", "CO TAC"):
-            return False, f"{n} has no SCR536 CO TAC (FOs may not join the CO TAC Net, [RULE 4.3.3 p.28])" if e[
+        if not radios_of(e, kind, "CO TAC"):
+            return False, f"{n} has no {kind} CO TAC (FOs may not join the CO TAC Net, [RULE 4.3.3 p.28])" if e[
                 "type"
-            ] == "FO" else f"{n} has no SCR536 CO TAC"
+            ] == "FO" else f"{n} has no {kind} CO TAC"
     co: str = s.get("co_hq") or ""
     if co in (a_name, b_name):
         return radio_direct(s, a_name, b_name)
@@ -110,9 +120,12 @@ def bn_link(s: state.GameState) -> tuple[bool, str]:
         return False, "CO HQ not in play"
     if s.get("co_always_in_comm") or not state.radio_active(s):
         return True, "always in communication per the mission"
-    if not radios_of(s["units"][co], "SCR300", "BN TAC"):
-        return False, f"{co} carries no working SCR300 BN TAC [RULE 4.3.3 p.28, FM1 p.50]"
-    return True, "SCR300 BN TAC, works everywhere [RULE 4.3.5 p.29]"
+    if s["units"][co].get("aboard"):
+        return False, f"{co} is on board a helicopter and out of communication [RULE 11.1.4 p.79]"
+    kind = net_type(s, "BN TAC") if radios_of(s["units"][co], None, "BN TAC") else "SCR300"
+    if not radios_of(s["units"][co], kind, "BN TAC"):
+        return False, f"{co} carries no working {kind} BN TAC [RULE 4.3.3 p.28, FM1 p.50]"
+    return True, f"{kind} BN TAC, works everywhere [RULE 4.3.5 p.29]"
 
 
 def visual_verbal(s: state.GameState, hq_name: str, target_name: str, action_id: str | None = None) -> bool:
@@ -140,7 +153,9 @@ def communication(s: state.GameState, hq_name: str, target_name: str, action_id:
     hq, recipient = state.unit(s, hq_name), state.unit(s, target_name)
     if hq_name == target_name:
         return True
-    from . import vehicles  # [RULE 10.1.1/10.1.2 p.70/71] vehicle nets and vehicle orders
+    from . import helicopter, vehicles  # [RULE 10.1.1/10.1.2 p.70/71] vehicle nets and vehicle orders
+
+    helicopter.check_communication(s, hq_name, target_name)
 
     if (vehicles.is_vehicle(recipient) or vehicles.is_vehicle(hq)) and vehicles.order_check(
         s, hq_name, target_name, action_id

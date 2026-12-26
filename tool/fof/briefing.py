@@ -152,7 +152,7 @@ def radio_overview(s):
 
 def objective_status(s):
     """Mission objective CAC: eliminate all enemies [FM1 p.36], clear all PC markers [FM1 p.48]. campaign: secure objectives, clear rows."""
-    if {"secure", "defend_secure"} & set(s.get("objective_rules", {})):
+    if {"secure", "defend_secure", "clear_min"} & set(s.get("objective_rules", {})):
         ok, txt = campaign.campaign_objective_status(s)
         return (
             txt
@@ -318,7 +318,11 @@ def card_markers(s, card_id, k):
         )
     if (vu or vf) and not state.units_on(s, card_id):
         v = vu or vf
-        extra.append(f"VOF on empty card: {rules.VOF_NAME.get(v[0], v[0])} from {','.join(v[2])}")
+        extra.append(
+            f"VOF on empty card: {rules.VOF_NAME.get(v[0], v[0])} from {','.join(v[2])}"
+            # L800 [RULE 6.2.4 p.42]: the marker lies on a card under two PDFs from different directions, occupied or not
+            + (" +Crossfire" if fire.crossfire(s, card_id, "US" if vu else "Enemy") else "")
+        )
     for x in k.get("external", []):
         if x["type"] == "Pending":
             extra.append(f"Pending Fire Mission {x['value']}" + (f" ({x['agency']})" if x.get("agency") else ""))

@@ -670,10 +670,20 @@ def infiltrate_possible(s, e, target_card):
     if e["side"] != "US" or state.pinned(e) or state.fire_team_side(e) or rules.EXPOSED in e["status"]:
         return False
     if state.is_lat(e) and "4.2.2c" not in rules.LAT_ALLOWED.get(e["type"], ()):
-        return False  # 4.2.5: Assault and Fire Teams may infiltrate, Paralyzed and Litter Teams may not
+        return False  # 4.2.5: no Infiltrate for this LAT type
+    if e["type"] in ("Fire Team", "Litter Team") and not (
+        state.units_on(s, target_card, e["side"]) and fire.vof_against(s, target_card, e["side"]) is None
+    ):
+        return False  # L758 [RULE 4.2.5 p.26] these teams infiltrate only to a friendly-occupied card without VOF
     if e.get("tripod") or e.get("vof_rating") == "H" or state.is_mortar(e):
         return False
     return infiltration_marker(s, e["card"], target_card)
+
+
+def infiltrate_cards(s, e, action_id):
+    """'3 cards' for the hints: the draw of an Infiltration is modified by the unit's experience (5.1.4 p.32, L753)."""
+    n = comms.card_count(s, action_id, e, e)[0]
+    return f"{n} card{'' if n == 1 else 's'}"
 
 
 def infiltration_marker(s, origin, target_card, vof=None):
@@ -784,6 +794,16 @@ def move_unit(s, n, target_card, area, exposed, prot, open_all=True):
             f"WATCH friendly fire: {n} on {target_card} is under the VOF of own units from other cards: "
             f"{', '.join(own_fire)} (Cease Fire/Shift Fire, 4.2.4k/l) [6.3.3, 6.1]"
         )
+    pending = [x for x in destination.get("external", []) if x["type"] == "Pending"]
+    if pending:
+        # L747 [RULE 7.16.3 p.59]: a Pending Fire Mission turns active in the Fire Mission Update Segment (3.7.1) of
+        # this turn and counts in the Combat Effects, for the mover as well
+        own = any(x.get("side", "US") == e["side"] for x in pending)
+        prot.append(
+            f"WATCH{' friendly fire' if own else ''}: {target_card} carries a Pending Fire Mission ("
+            + ", ".join(f"{x.get('agency') or x.get('source', 'Fire Mission')} {x['value']}" for x in pending)
+            + f"); it becomes active in 3.7.1 of this turn and hits {n} in the Combat Effects [3.7.1, 7.16.3 p.59]"
+        )
     if state.is_campaign(s):
         pc_ = s.pop("_engineer_check", None)
         if pc_ and pc_[0] == n and pc_[1] == target_card:
@@ -877,7 +897,7 @@ def reconstitute_co_hq(s, target_name, prot, by_bn=False):
         )
     if state.fire_team_side(recipient) or not state.good_order(recipient):
         raise rules.Violation(f"{target_name} must be on its Good Order side (rally first) [RULE 6.5.2 p.50]")
-    if by_bn and state.radio_active(s) and not comms.radios_of(recipient, "SCR300", "BN TAC"):
+    if by_bn and state.radio_active(s) and not comms.radios_of(recipient, None, "BN TAC"):
         raise rules.Violation(
             f"{target_name} carries no BN TAC device; first pick up an SCR300 BN TAC (4.2.2h) [RULE 6.5.2 p.50, FM1 p.38] [open U8]"
         )
@@ -1041,6 +1061,7 @@ def cmd_correct(s, args):
             raise rules.Violation(f"{n} carries no Grenade marker")
         state.card(s, card_id)["grenade_miss"] = True
         e["grenade"] = []
+        e.pop("grenade_crest", None)
         if (
             s["phase"] == "3.7.4"
             and n in s.get("combat_open", [])
@@ -1106,7 +1127,8 @@ def _order_move(s, ctx):
         # a Move where an Infiltrate would be possible is never better (a failed attempt is the same Move)
         raise rules.Violation(
             f"{ctx.target_name} could infiltrate to {target_card} (VOF on the origin or destination card) [RULE 5.1.4 p.32]: "
-            "order 4.2.2c with --success=yes|no (2 cards, Infiltrate icon), or --plain=yes for an intended Move; nothing booked"
+            f"order 4.2.2c with --success=yes|no ({infiltrate_cards(s, ctx.recipient, '4.2.2c')}, Infiltrate icon), or --plain=yes "
+            "for an intended Move; nothing booked"
         )
     engineer = (
         ctx.action_id == "4.2.2c"
@@ -1276,7 +1298,7 @@ def _check_move_within_card(s, ctx):
         b = ctx.recipient.get("area", "open")  # [Normandy CSR 10] engineers clearing mines need no destination
     if not b:
         raise rules.Violation("Specify --area=<cover-id|open>")
-    if ctx.action_id == "4.2.2g" and fire.vof_against(s, ctx.recipient["card"], ctx.recipient["side"]) is None:
+    if ctx.action_id == "4.2.2g" and not fire.any_vof(s, ctx.recipient["card"]):
         raise rules.Violation("Infiltrate within a Card requires a VOF on the card [RULE 4.2.2g p.23]")
     if ctx.action_id == "4.2.2g" and (
         ctx.recipient.get("tripod") or ctx.recipient.get("vof_rating") == "H" or state.is_mortar(ctx.recipient)
@@ -1303,7 +1325,7 @@ def _offer_infiltrate_within(s, ctx, old_cv, b):
     if old_cv and old_cv["type"] in rules.FIXED_COVER and new_type in rules.FIXED_COVER:
         return  # no Exposed marker anyway [RULE 5.1.1 p.31]
     if (
-        fire.vof_against(s, e["card"], e["side"]) is None
+        not fire.any_vof(s, e["card"])
         or rules.EXPOSED in e["status"]  # L743 [RULE 5.1.4 p.32 'not marked as Exposed']
         or e.get("tripod")
         or e.get("vof_rating") == "H"
@@ -1317,7 +1339,8 @@ def _offer_infiltrate_within(s, ctx, old_cv, b):
         return
     raise rules.Violation(
         f"{ctx.target_name} could infiltrate within {e['card']} (VOF on the card) [RULE 4.2.2g p.23]: "
-        "order 4.2.2g with --success=yes|no (2 cards, Infiltrate icon), or --plain=yes for an intended Move; nothing booked"
+        f"order 4.2.2g with --success=yes|no ({infiltrate_cards(s, ctx.recipient, '4.2.2g')}, Infiltrate icon), or --plain=yes for "
+        "an intended Move; nothing booked"
     )
 
 
@@ -1378,7 +1401,7 @@ def _check_rally(s, ctx):
 def _order_rally(s, ctx):
     """Order handler for: action_id == '4.2.3a'"""
     _check_rally(s, ctx)
-    if fire.vof_against(s, ctx.recipient["card"], ctx.recipient["side"]) is None or ctx.success == "yes":
+    if ctx.success == "yes" or not fire.any_vof(s, ctx.recipient["card"]):
         ctx.recipient["status"].remove(rules.PINNED)
         ctx.prot.append(
             f"{ctx.target_name}: remove Pinned marker"
@@ -1402,7 +1425,7 @@ def _order_convert_team(s, ctx):
     """Order handler for: action_id in ('4.2.3b', '4.2.3c', '4.2.3d')"""
     to_ = {"4.2.3b": "Litter Team", "4.2.3c": "Fire Team", "4.2.3d": "Assault Team"}[ctx.action_id]
     _check_convert_team(s, ctx)
-    if fire.vof_against(s, ctx.recipient["card"], ctx.recipient["side"]) is None or ctx.success == "yes":
+    if ctx.success == "yes" or not fire.any_vof(s, ctx.recipient["card"]):
         ctx.recipient["type"] = to_
         ctx.recipient["experience"] = rules.lat_experience(to_, ctx.recipient)
         combat.set_lat_values(ctx.recipient, to_)
@@ -1458,7 +1481,7 @@ def _check_flip_to_front(s, ctx):
 def _order_flip_to_front(s, ctx):
     """Order handler for: action_id == '4.2.3f'"""
     _check_flip_to_front(s, ctx)
-    if fire.vof_against(s, ctx.recipient["card"], ctx.recipient["side"]) is None or ctx.success == "yes":
+    if ctx.success == "yes" or not fire.any_vof(s, ctx.recipient["card"]):
         ctx.recipient["status"].remove(rules.FIRE_TEAM_SIDE)
         ctx.recipient.pop("ooa_flip", None)  # a later flip is HIT-caused; resupply must not undo it
         ctx.recipient.pop("ooa_fallback", None)
@@ -1537,6 +1560,9 @@ def _check_reconstitute_squad(s, ctx):
         raise rules.Violation(
             f"A team is named twice ({', '.join(teams)}); --with lists the further teams [RULE 4.2.3i p.24]"
         )
+    again = [t for t in teams[1:] if ctx.action_id in (s.get("impulse_actions") or {}).get(t, [])]
+    if again and not ctx.late_order:  # L760: the further teams perform the attempt as well
+        raise rules.Violation(f"{', '.join(again)} already took part in '{ctx.name}' in this impulse [RULE 4.2 p.21]")
     sq = options.text_opt(ctx.o, "--squad")
     if not sq or sq not in s.get("removed_from_play", []):
         raise rules.Violation(
@@ -1602,6 +1628,7 @@ def _order_reconstitute_squad(s, ctx):
         fire.open_fire(s, ctx.prot, only=[sq])
     else:
         ctx.prot.append("Reconstitute failed")
+        ctx.moved = teams  # all of them have made the attempt of this impulse (4.2)
         s["last_attempt"] = [ctx.target_name, ctx.action_id, s["phase"]]
 
 
@@ -1844,9 +1871,13 @@ def _order_platoon_fire(s, ctx):
 def _order_4_2_1l(s, ctx):
     """Order handler for: action_id == '4.2.1l'"""
     old = s.get("ccp")
+    if s.get("medevac") and not state.card(s, ctx.recipient["card"]).get("helicopter"):
+        raise rules.Violation(
+            f"{ctx.recipient['card']} is not LZ capable (no helicopter icon): no MEDEVAC LZ there [RULE 11.1.3 p.78, 5.1.7 p.33]"
+        )
     s["ccp"] = ctx.recipient["card"]
     ctx.prot.append(
-        f"Casualty Collection Point on {ctx.recipient['card']}"
+        f"{'MEDEVAC LZ' if s.get('medevac') else 'Casualty Collection Point'} on {ctx.recipient['card']}"
         + (f" (previously {old}, only one CCP at a time)" if old and old != ctx.recipient["card"] else "")
         + "; Casualties lying there at the end of the turn are evacuated in Clean Up [RULE 5.1.7 p.33/34, FM1 p.42]"
     )
@@ -2237,6 +2268,15 @@ def resolve_originator(s, ctx):
     if ctx.gi:
         ctx.orig_name = ctx.o.get("--originator", ctx.target_name)
         if (
+            ctx.orig_name != ctx.target_name
+            and ctx.action_id.startswith("4.2.3")
+            and ctx.action_id not in rules.HQ_REQUIRED_UNDER_GI
+        ):  # L761 [RULE 6.5.1 p.48, rules forum] a Rally Action under General Initiative is drawn by the unit itself
+            raise rules.Violation(
+                f"{name} under General Initiative is the unit's own attempt (originator and recipient, its own "
+                "experience): no --originator [RULE 6.5.1 p.48, 4.1.3 p.20]"
+            )
+        if (
             ctx.action_id in rules.HQ_REQUIRED_UNDER_GI
             and ctx.orig_name == ctx.target_name
             and not state.is_hq(recipient)
@@ -2382,7 +2422,7 @@ def pre_draw_checks(s, ctx):
         ctx.base_cff, extra_cff, ctx.agency = fire_support.cff_precheck(s, recipient, ctx.target_name, o)
     if not (
         ctx.draw_kind in ("attempt", "cover", "cff")
-        or (ctx.draw_kind == "attempt_vof" and fire.vof_against(s, recipient["card"], recipient["side"]) is not None)
+        or (ctx.draw_kind == "attempt_vof" and fire.any_vof(s, recipient["card"]))
     ):
         return
     if action_id == "4.2.4i":

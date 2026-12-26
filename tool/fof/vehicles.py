@@ -44,6 +44,10 @@ CHART = {
     ".50 Cal HMG": ((0, 0, 1, 2), None, None, False, None, False, "I", False, None),
     # [Vehicle and Anti-Tank Weapons Chart, Korea / Korea & Vietnam]
     "M26 Pershing 90mm": ((-6, -5, -3, -2), 2, 2, True, 3, True, "V", False, 4),
+    "M48 Patton 90mm": ((-6, -5, -3, -2), 2, 2, True, 2, True, "V", False, 4),
+    "RPG2 / B40": ((-2, -2, None, None), None, None, True, None, False, "I", True, None),
+    "40mm Grenade Launcher": ((0, 1, None, None), None, None, True, None, False, "I", True, None),  # L782
+    "Type 36 57mm RCL": ((-3, -3, -2, 0), None, None, True, None, False, "I", True, None),
     "T-34/85": ((-5, -3, -1, 0), 1, 2, True, 3, True, "V", False, 4),
     "SU-76M": ((-4, -3, -1, 0), 0, 2, True, None, True, "V", False, 4),
     "Quad .50": ((0, 0, 1, 2), -1, 2, True, 1, True, "V", False, None),
@@ -70,6 +74,9 @@ CSR7_ALWAYS = {"75mm AT Gun", "88mm FLAK", "Panzerschreck"}
 CSR7_SAME_CARD = {"Panzerfaust", "75mm Infantry Gun"}
 TRAFFIC = {"normal": True, "slow": "SLOW", "no": False}
 AT_USAGE = "at <AT number>|:<card no>|grenade yes|no|again|stop"
+
+
+LAUNCHER = "40mm Grenade Launcher"
 
 
 def result_v(final):
@@ -197,17 +204,36 @@ def weapon(e):
         return e["at_weapon"]
     if e.get("panzerfaust", 0) > 0:
         return "Panzerfaust"  # [Normandy M6 p.40] each FJ squad has one Panzerfaust shot
+    if asset_shots(e):
+        return e["asset_weapon"]["chart"]  # [Vietnam packages] B40/RPG shots of squads and RPG Teams
+    if launcher_squad(e):
+        return LAUNCHER  # L782: the chart lists the launcher with gunnery values, so the squad is AT-capable (1.2.6)
     if e.get("rifle_grenades", 0) > 0 or (e["side"] == "US" and "Rifle Grenade" in (e.get("assets") or [])):
         return "Rifle Grenade"
     return None
+
+
+def launcher_squad(e):
+    """Squad (or its Fire Team) with grenade launchers (7.7): its line on the chart is the 40mm Grenade Launcher."""
+    return bool(e.get("grenade_launcher")) and e.get("type") in ("Squad", "Fire Team") and not state.fire_team_side(e)
+
+
+def asset_shots(e):
+    """Shots left of an asset weapon that has a line on the Vehicle and Anti-Tank Weapons Chart."""
+    w = e.get("asset_weapon") or {}
+    return w.get("shots", 0) if w.get("chart") else 0
 
 
 def shots_left(e):
     w = weapon(e)
     if not w:
         return 0
+    if asset_shots(e) and not e.get("at_weapon") and not e.get("panzerfaust"):
+        return asset_shots(e)
     if w == "Panzerfaust" and not e.get("at_weapon"):
         return e.get("panzerfaust", 0)
+    if w == LAUNCHER:
+        return 1  # [RULE 7.7 p.54] launcher ammunition is not tracked
     if w == "Rifle Grenade" and not e.get("at_weapon"):
         return e.get("rifle_grenades", 0) or (e.get("assets") or []).count("Rifle Grenade")
     m = combat.ammo(e)
@@ -227,7 +253,17 @@ def exposed_no_fire(e):
 
 def use_shot(s, n, e, prot):
     w = weapon(e)
-    if w == "Panzerfaust" and not e.get("at_weapon"):
+    if asset_shots(e) and not e.get("at_weapon") and not e.get("panzerfaust"):
+        e["asset_weapon"]["shots"] -= 1
+        prot.append(
+            f"{n}: {e['asset_weapon']['type']} fired, {e['asset_weapon']['shots']} left [mission package notes]"
+        )
+        if not e["asset_weapon"]["shots"] and e.get("type") == "Weapons Team" and e.get("fire_team_side"):
+            e.setdefault("status", []).append(rules.FIRE_TEAM_SIDE)  # rules forum: out of shots, Fire Team side
+            prot.append(f"{n}: out of shots, flip to the Fire Team side")
+    elif w == LAUNCHER:
+        prot.append(f"{n}: grenade launcher fired, ammunition is not tracked [RULE 7.7 p.54]")
+    elif w == "Panzerfaust" and not e.get("at_weapon"):
         e["panzerfaust"] -= 1
         prot.append(f"{n}: Panzerfaust fired, {e['panzerfaust']} left [Normandy M6 p.40, CSR 7]")
     elif w == "Rifle Grenade" and not e.get("at_weapon"):
@@ -760,7 +796,7 @@ def vehicle_targets(s, shooter):
     ]
 
 
-TANKS = {"M5 Light Tank 37mm", "M4 Sherman 75mm", "M4 Sherman 76mm", "M26 Pershing 90mm", "T-34/85"}
+TANKS = {"M5 Light Tank 37mm", "M4 Sherman 75mm", "M4 Sherman 76mm", "M26 Pershing 90mm", "M48 Patton 90mm", "T-34/85"}
 
 
 def priority_targets(s, shooter):
@@ -1963,7 +1999,7 @@ def order_check(s, hq_name, target_name, action_id):
         if hq_name in plt_hq:
             return True  # [10.1.1] the vehicle PLT HQ is always in communication with its platoon
         if hq.get("level") == "CO" and hq["type"] == "HQ":
-            ok = comms.radios_of(hq, "SCR300", "BN TAC") or not state.radio_active(s)
+            ok = comms.radios_of(hq, None, "BN TAC") or not state.radio_active(s)
             if not ok:
                 raise rules.Violation(
                     f"{hq_name} carries no SCR300 BN TAC: no contact with the tank platoon [10.1.1 p.70]"

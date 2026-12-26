@@ -68,6 +68,20 @@ def line_between(s, a, b):
     return out
 
 
+def crest_crossed(s, a, b):
+    """L746 [mission special rule, Heartbreak Ridge M5 p.34: a sharp crest along the seam between two columns]: True
+    when the cards a and b lie on different sides of the crest (setup key crest: {"after_column": n, "ncm": 1}).
+    Staging Area cards lie below the crest line."""
+    crest = s.get("crest")
+    if not crest or a == b:
+        return False
+    ca, cb = state.card(s, a), state.card(s, b)
+    if ca.get("staging") or cb.get("staging"):
+        return False
+    n = crest["after_column"]
+    return (ca["column"] <= n) != (cb["column"] <= n)
+
+
 def blocks_los(c, radio=False, s=None):
     """[RULE 5.4 p.38] Smoke, Incoming!, Air Strike! block LOS out of the card and through it.
     Radio (SCR536): [RULE 4.3.5 p.29] 'as if Daylight, and ignoring smoke'; Incoming per option U3."""
@@ -151,7 +165,7 @@ def card_height_bonus(s, k, side):
 class LosResult(NamedTuple):
     """Machine-readable LOS result (callers matched the reason text by prefix).
     code: same_card, not_straight, too_far, staging, blocked_out (smoke/Incoming on the origin a), blocked_between
-    (smoke/Incoming on an intervening card), too_high, slope, dark_edges, ok. card: the blocking card or None."""
+    (smoke/Incoming on an intervening card), too_high, slope, dark_edges, crest, ok. card: the blocking card or None."""
 
     ok: bool
     code: str
@@ -168,6 +182,14 @@ def los_detail(s, a, b, radio=False, staging_frei=False, ha=0, hb=0, daylight=Fa
     between = line_between(s, a, b)
     if between is None:
         return LosResult(False, "not_straight", None, "not on one of the eight straight lines [5.2.1]")
+    if crest_crossed(s, a, b) and state.card(s, a)["row"] != state.card(s, b)["row"]:
+        # L746 [Heartbreak Ridge M5 p.34, mission special rule]: no diagonal LOS across the crest
+        return LosResult(
+            False,
+            "crest",
+            None,
+            "across the crest the LOS runs only straight to the side, not diagonally [mission special rule]",
+        )
     maxr = (
         3 if radio or daylight else (1 if s["sight"] == "limited" and not is_illuminated(s, b) else 3)
     )  # [RULE 9.1, 9.2.1 p.70]

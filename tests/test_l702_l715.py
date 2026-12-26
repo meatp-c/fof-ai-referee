@@ -535,3 +535,22 @@ def test_enemy_short_round_lands_one_card_closer_to_the_spotter(board, quiet):
     assert [(x["type"], x["value"]) for x in s["cards"]["21"]["external"]] == [("Pending", -3)]
     assert s["cards"]["11"]["external"] == [] and s["enemy_target"] == {"Mortar Spotter": "11"}
     assert s["units"]["M"]["missions"] == 1
+
+
+# ---- L787
+def test_map_extension_reaches_a_second_ring_to_the_left(board, quiet):
+    s = campaign_board(board)
+    s["terrain_catalog"] = {"Open": {"cc": 0, "cover_max": 1, "cover_draw": 2, "edges": "white"}}
+    setup.cmd_extend(s, ["3", "0", "Open"])
+    setup.cmd_extend(s, ["4", "-1", "Open"])  # the chain of 8.4.5 out to maximum range
+    assert s["cards"]["4m1"]["column"] == -1 and s["cards"]["4m1"]["outside"] is True
+    with pytest.raises(rules.Violation, match="not supported"):
+        setup.cmd_extend(s, ["3", "-4", "Open"])
+    with pytest.raises(rules.Violation, match="not supported"):
+        setup.cmd_extend(s, ["-1", "1", "Open"])  # a map with a Staging Area does not grow below row 0
+    s["no_staging"] = True  # L796: Vietnam Mission 1, the chain of 8.4.5 downwards
+    for k in [k for k, v in s["cards"].items() if v.get("staging")]:
+        del s["cards"][k]
+    setup.cmd_extend(s, ["0", "1", "Open"])
+    setup.cmd_extend(s, ["-1", "1", "Open"])
+    assert s["cards"]["m11"]["row"] == -1 and s["cards"]["m11"]["outside"] is True

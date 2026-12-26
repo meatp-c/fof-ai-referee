@@ -46,6 +46,14 @@ def fpf_place(s, card_id, agency, prot):
     if agency not in (s.get("fpf_values") or {}):
         raise rules.Violation(f"No FPF for {agency}; available: {', '.join(s.get('fpf_values') or {}) or 'none'}")
     state.card(s, card_id)
+    for group, members in (s.get("fpf_groups") or {}).items():
+        # L749: the mission gives one FPF marker per kind (Artillery, Mortar); the player names its firing agency
+        taken = [a for a in members if a != agency and a in (s.get("fpf") or {})]
+        if agency in members and taken:
+            raise rules.Violation(
+                f"The {group} FPF marker already stands for {taken[0]} (on {s['fpf'][taken[0]]['card']}); one "
+                f"{group} FPF in this mission: {', '.join(members)} [7.16.2D p.58, mission instructions]"
+            )
     if state.units_on(s, card_id, "US"):
         raise rules.Violation(f"{card_id} is occupied by friendly forces [7.16.2D p.58]")
     seen = [
@@ -132,10 +140,34 @@ def fpl_set(s, n, e, direction, prot):
     used = sum(1 for m, x in s["units"].items() if m != n and x.get("fpl") == direction)
     if used >= (s.get("fpl_markers") or {}).get(direction, 0):
         raise rules.Violation(f"No FPL marker '{direction}' left (counter mix) [7.2.4 p.52]")
+    fpl_arc_check(s, n, e, direction)
     e["fpl"] = direction
     prot.append(
         f"FPL marker on {n}, direction front {direction}: fires only on the CO HQ's order, may not move [7.2.4 p.52]"
     )
+    if e.get("card") in s["cards"] and fpl_first_card(s, e, direction) is None:
+        prot.append(
+            f"WATCH: no map card front {direction} of {e['card']}, this FPL would hit nothing; choose the other "
+            "diagonal or another card [7.2.4 p.52]"
+        )
+
+
+def fpl_first_card(s, e, direction):
+    """First card of the FPL diagonal from the gun's card, None off the map."""
+    c, (dr, dc) = state.card(s, e["card"]), FPL_DIAGONALS[direction]
+    return geometry.card_at(s, c["row"] + dr, c["column"] + dc)
+
+
+def fpl_arc_check(s, n, e, direction):
+    """L752: an FPL always runs along a diagonal (7.2.4), and a gun in a Bunker/Pillbox fires only in the direction of
+    its arrow (5.3.2): both hold only when the arrow points along the same diagonal."""
+    arc = geometry.arc_direction(s, e)
+    if arc and arc != FPL_DIAGONALS[direction]:
+        raise rules.Violation(
+            f"{n} is in {geometry.cover_marker(s, e)['type']} {e['area']}, which fires only in the direction of its "
+            f"arrow; an FPL front {direction} needs the arrow on that diagonal, or the gun out of the marker "
+            "[RULE 5.3.2 p.37, 7.2.4 p.52]"
+        )
 
 
 def fpl_fire(s, n, prot):
@@ -145,9 +177,8 @@ def fpl_fire(s, n, prot):
         raise rules.Violation(f"{n} has no FPL marker or already fires its FPL")
     if not state.good_order(e):
         raise rules.Violation("FPL: Good Order unit with FPL marker [4.2.4m p.26]")
-    c = state.card(s, e["card"])
-    dr, dc = FPL_DIAGONALS[e["fpl"]]
-    first = geometry.card_at(s, c["row"] + dr, c["column"] + dc)
+    fpl_arc_check(s, n, e, e["fpl"])
+    first = fpl_first_card(s, e, e["fpl"])
     if first is None:
         raise rules.Violation(f"{n}: no card in direction front {e['fpl']}")
     fire.cease_fire(e)

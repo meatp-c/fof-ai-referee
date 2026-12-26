@@ -68,6 +68,8 @@ GAME = {
     "fpf": ("mission", "FPF markers per fire asset: card, state pending/firing (defense.fpf_*)"),
     "fpl_markers": ("setup", "FPL control markers per direction left/right (7.2.4, counter mix)"),
     "foxhole_setup": ("setup", "Foxholes of a defensive setup: rows, total, per_card, rule (objective foxholes)"),
+    "bunker_setup": ("setup", "Bunker of a defensive setup: rows, total, value, capacity, rule (objective bunker)"),
+    "fpf_groups": ("setup", "FPF markers of the mission: {kind: [fire assets]}, one firing agency per kind (L749)"),
     "card_layout": ("legacy", "card layout description (old setup files)"),
     "cards": ("mission", "terrain cards by id, see CARD"),
     "units": ("mission", "units on the board by name, see UNIT"),
@@ -167,10 +169,20 @@ GAME = {
     "keep_pushing": ("mission", "turn of the event Keep Pushing (once per mission; Heartbreak Ridge)"),
     "xp_bunkers": ("mission", "Bunkers already scored as cleared (card:marker)"),
     "us_casualties_total": ("mission", "US casualties of the mission (12.x)"),
+    "veteran_replacements_used": ("mission", "Veteran Replacement steps handed out after this mission (L747, 12.4)"),
     "us_captured": ("mission", "US steps captured by the enemy (8.15)"),
     "prisoners": ("mission", "prisoners taken by the US side"),
     "take_prisoners": ("setup", "which side takes prisoners (8.15; NKPA none)"),
     "no_diagonal": ("setup", "no unit moves diagonally (Heartbreak Ridge CSR 3)"),
+    "no_enemy_side": (
+        "setup",
+        "the enemy has no side of the map: Fall Back leads away from the US units (8.6.3 note, L783)",
+    ),
+    "crest": (
+        "setup",
+        "a sharp crest between two columns, {'after_column': n, 'ncm': 1}: LOS across it only straight to the side, "
+        "fire across it gets the modifier (Heartbreak Ridge Mission 5)",
+    ),
     "package_table_rows": ("setup", "package table of single map rows, e.g. {'5': {'PC A': {...}}} (Heartbreak Ridge)"),
     "edge_rows": (
         "setup",
@@ -253,6 +265,8 @@ GAME = {
     "xp_cards": ("mission", "cards drawn for experience"),
     "promoted": ("mission", "promotions made"),
     "new_hq": ("mission", "HQs and Staff reconstituted in the current between-mission or reattempt sequence (12.2)"),
+    "veteran_steps_rotated": ("mission", "Veteran steps that left before reconstitution (Vietnam CSR 3)"),
+    "plt_hq_replaced": ("mission", "PLT HQ taken over by a Green Replacement after promotion (Vietnam CSR 3)"),
     # tables and catalogues
     "terrain_catalog": ("setup", "terrain types with cover values, trafficability, ..."),
     "building_table": ("setup", "building tables (Seek Cover in buildings)"),
@@ -280,6 +294,22 @@ GAME = {
     "_phase_before": ("command", "phase before phase next; popped by save_state"),
     "_engineer_check": ("command", "(unit, card, mine draws) of an Engineer move; popped by move_unit"),
     "_fj_r": ("command", "R# given for a FJ breakdown during the running hit"),
+    # Vietnam
+    "no_staging": ("setup", "map without a Staging Area: every unit arrives by helicopter (11.2)"),
+    "air_assault": ("setup", "pre-planned helicopter assault: LZ card, waves, capacities (11.2)"),
+    "tunnels": ("setup", "Vietnam CSR 5: packages may be placed on a card with other player units"),
+    "no_mortar_fire_from": ("setup", "terrain types mortars may not fire from (Vietnam CSR 9)"),
+    "enemy_at_activates": ("setup", "AT capable enemy units activate every turn for AT Fire"),
+    "mortar_options": ("setup", "Vietnam CSR 2: units of the choice 81mm section or 4th platoon"),
+    "helicopters": ("setup", "transport helicopters of the mission by name: type, flight, capacity"),
+    "squad_cup": ("setup", "counters drawn at random when a squad is placed: type and the counters by number"),
+    "heli_depart": ("mission", "turn each flight leaves the Pick-Up Zone when delayed (11.2.1)"),
+    "event_progress": ("turn", "event: new cards to clear this turn, with the cards Cleared before"),
+    "medevac": ("setup", "the CCP is a MEDEVAC LZ: LZ capable card, evacuation only with an HQ or Staff unit (5.1.7)"),
+    "experience_pool": (
+        "setup",
+        "experience steps to distribute at the start of the campaign: pools by company option, fixed units",
+    ),
 }
 
 # ---------------------------------------------------------------- UNIT (s["units"][name])
@@ -324,6 +354,7 @@ UNIT = {
     "cf_critical": ("phase", "Critical Hit of a Concentrated Fire"),
     "grenade": ("phase", "Grenade VOF values on the unit (7.10)"),
     "grenade_critical": ("phase", "Critical Hit of a grenade attack"),
+    "grenade_crest": ("phase", "Grenade markers on the unit that came across the crest (setup key crest)"),
     "grenade_ranged": ("setup", "may make ranged grenade attacks"),
     "spotted": ("mission", "enemy unit is spotted"),
     "radio": ("mission", "radios and phones carried, see RADIO"),
@@ -401,6 +432,12 @@ UNIT = {
     "tripod_legacy": ("legacy", "tripod (old name of tripod)"),
     "fd_net": ("legacy", "FD net (old radio model)"),
     "company_weapon": ("legacy", "company weapon (old setup files)"),
+    "grenade_launcher": ("setup", "squad with grenade launchers: G! to Close Range, no ammo, no Jam (7.7)"),
+    "asset_weapon": ("mission", "asset weapon with a number of shots (B40/RPG)"),
+    "aboard": ("mission", "helicopter the unit is a passenger of (11.1.4)"),
+    "left_behind": ("mission", "unit left in the Pick-Up Zone, takes no part in the mission (11.2.1)"),
+    "lat_vof": ("setup", "VOF of the generic teams the unit breaks into, by team type (campaign breakdown chart)"),
+    "last_two_values": ("setup", "values of the Fire Team split off the last two steps (campaign breakdown chart)"),
 }
 
 # ---------------------------------------------------------------- CARD (s["cards"][id])
@@ -447,6 +484,8 @@ CARD = {
     "pyro": ("turn", "pyrotechnic signals shown on the card (display only)"),
     "note": ("setup", "note on the card"),
     "verified": ("legacy", "values verified against the card (old setup files)"),
+    "heli_area": ("setup", "Staging Area of the Helicopter Control Card: PZ, IN, LOITER, OUT (11.1.4)"),
+    "heli_wrecks": ("mission", "helicopter wrecks on the card, they count towards the LZ stacking limit (10.7)"),
 }
 
 # ---------------------------------------------------------------- COVER (card["cover"][i])
@@ -456,6 +495,7 @@ COVER = {
     "value": ("mission", "cover value"),
     "field": ("mission", "field fortification, not a terrain cover marker"),
     "capacity": ("mission", "steps the marker holds"),
+    "setup_bunker": ("mission", "the Bunker the player placed before turn 1 (objective bunker, L749)"),
     "direction": ("mission", "fire direction of a Bunker/Pillbox"),
     "wreck": ("mission", "cover from a vehicle wreck (10.7)"),
     "enemy_held": ("mission", "a Bunker/Pillbox an enemy package unit was placed in (12.1 cleared card area)"),
@@ -488,6 +528,9 @@ SUBKEYS = {
     "right": "edges: right edge colour",
     "diagonal": "edges: corner colour (diagonal LOS)",
     "elevation_plus": "terrain_catalog: the card itself is this many levels up (Embankment)",
+    # virtual Action Deck (deck.py, <game>/deck.json, not part of the game state)
+    "pile": "deck.json: card numbers of the draw pile, top first",
+    "discard": "deck.json: card numbers of the discard pile",
     # at36 (vehicles.py)
     "action": "at36: running vehicle action",
     "plan": "at36 action: remaining plan steps",
@@ -495,7 +538,7 @@ SUBKEYS = {
     "next": "at36: side that acts next",
     "choice": "at36: open target choice",
     "variants": "package: Incoming variants by name (value, R# band, PC letters)",
-    "moved": "at36 action: vehicle has moved",
+    "moved": "at36 action: vehicle has moved; helicopter: turn of its last move on the control card",
     "slow": "at36 action: SLOW terrain stops the move",
     "fired": "at36 action: vehicle has fired",
     "end": "at36 action: action ends after the queue",
@@ -533,6 +576,8 @@ SUBKEYS = {
     "group": "fm_blocked: blocked agency group",
     "groups": "event: several agency groups blocked at once (L737)",
     "near_us": "Fall Back event only for enemy units on or adjacent to a US-occupied card (L737)",
+    "staff": "event table entry Checking Up: counter names of the Higher HQ Staff (Vietnam: Bde Cmdr)",
+    "edge": "event table entry: Fall Back towards the closest map edge away from the US units (Vietnam M1)",
     "tactic_before": "counterattack: enemy tactic before the counter attack",
     # campaign record
     "attempt": "campaign: current attempt",
@@ -559,6 +604,43 @@ SUBKEYS = {
     "stat": "state._DISK: file mtime and size",
     "entries": "state._DISK: protocol length",
     "text": "state._DISK: serialized state",
+    # Vietnam
+    "clear_min": "objective_rules: number of Cleared cards needed",
+    "cleared_card": "xp_table: points per Cleared card, whatever its PC letter",
+    "cleared_card_over": "xp_table: higher rate once more than 'over' cards are Cleared",
+    "over": "cleared_card_over: threshold",
+    "veteran_steps_removed": "campaign: Veteran steps removed before reconstitution (Vietnam CSR 3)",
+    "lz": "objectives / air_assault: card of the Primary Landing Zone",
+    "waves": "air_assault: waves with their helicopters and start area",
+    "wave": "air_assault wave: number",
+    "helicopters": "air_assault wave: helicopter types",
+    "capacity": "air_assault / helicopter: transport capacity in steps",
+    "flight": "helicopter: number of its flight",
+    "shots": "asset_weapon: shots left",
+    "fallback_package": "package: played instead when its placement is not possible",
+    "fallback_if": "package: condition of the fallback in words",
+    "clear_cards": "event table entry: new cards to clear this turn",
+    "except_cards": "event table entry: cards the event skips",
+    "rows": "event table entry: rows the event units enter on",
+    "section": "mortar_options: the units of the mortar section choice",
+    "area": "helicopter: area of the Helicopter Control Card or map card it is on",
+    "returned": "helicopter: back in the Pick-Up Zone, flies again while troops are on board",
+    "order": "helicopter: loiter or abort in the next Vehicle Movement Phase (11.1.2)",
+    "platoon": "mortar_options: the units of the 4th platoon choice",
+    "need": "event_progress: number of new cards to clear",
+    "before": "event_progress: cards Cleared when the event was drawn",
+    "counters": "squad_cup: the counters of the cup by number, with name and values",
+    "captured_casualty_step": "xp_table: points per captured enemy casualty step",
+    "uncaptured_casualty_step": "xp_table: points per enemy casualty step inflicted but not captured",
+    "pools": "experience_pool: steps per level by company option",
+    "fixed": "experience_pool: units with a fixed starting level",
+    "direct": "helicopter: in direct support of the company, moves on Activate orders (11.1.1)",
+    "cargo": "helicopter: ammo on board by type",
+    "activated": "helicopter: turn of the last Activate order",
+    "chart": "asset_weapon: its line on the Vehicle and Anti-Tank Weapons Chart",
+    "holding": "helicopter: landed under fire, troops still on board until the result is booked (11.1.5)",
+    "leaving": "helicopter: takes off under VOF, stays on the Landing Zone until the result is booked (11.1.5)",
+    "damaged": "helicopter: Aborted - Damaged, stays in the Pick-Up Zone (10.7)",
 }
 
 STRUCTURES = {"GAME": GAME, "UNIT": UNIT, "CARD": CARD, "COVER": COVER, "RADIO": RADIO, "COMMANDS": COMMANDS}
