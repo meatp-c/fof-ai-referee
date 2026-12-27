@@ -9,6 +9,9 @@ which rule applies and which markers to place.
 fan-made project and not an official GMT Games release.** Not affiliated with or endorsed by GMT Games. No rule text,
 card data or mission data is included; you need your own copy of the game and its PDFs.
 
+**Video:** [How to play with an AI rules referee](https://youtu.be/kG2culMlsQA) (7 minutes, two turns of Vietnam Mission 1).
+The board in the video is an illustration, the kit itself works as text in the chat and contains no game graphics.
+
 **New here and not a programmer?** Read [GETTING_STARTED.md](GETTING_STARTED.md): download, give the AI the folder,
 paste the first prompt.
 

@@ -4,6 +4,9 @@ This page is for players who have never used GitHub, Python or an AI with file a
 You download a folder, give an AI assistant access to it, and from then on you only talk to the AI about the game.
 Plan about one hour for the setup. The first mission then plays like a normal solo game, only with a referee.
 
+Want to see it first? This [video](https://youtu.be/kG2culMlsQA) (7 minutes, no sound) shows two turns with the referee: how the cards are
+numbered, how you type your orders and what the answers look like. The board in it is only an illustration.
+
 ## What you need
 
 - Your own copy of Fields of Fire Deluxe with the PDFs (Series Rules, the Field Manuals and the Mission Book of the
