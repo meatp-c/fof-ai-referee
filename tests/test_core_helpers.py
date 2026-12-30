@@ -107,7 +107,7 @@ def test_combat_effects_freeze_marker_notes_until_clean_up(saving):
 
 
 def test_parse_opts_bare_flag_equals_in_value_and_positionals():
-    assert options.parse_opts(["3/AT", "--short", "--reason=a=b c"]) == {"--short": True, "--reason": "a=b c"}
+    assert options.parse_opts(["3/AT", "--short", "--reason=a=b c"]) == {"--short": "yes", "--reason": "a=b c"}
 
 
 @pytest.mark.parametrize(

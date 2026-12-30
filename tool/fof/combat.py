@@ -22,6 +22,8 @@ def cc_row(s, e):
             continue  # external (Incoming, Indirect), Point Blank, or does not hit this side
         if geometry.edge(c, geometry.direction(s, card_id, x[4])) != "white":
             dark.append(f"{x[2]} from {x[4]}")
+    if e.get("grenade") and e.get("grenade_dark"):
+        dark.append(f"Ranged Grenade Attack from {e['grenade_dark']}")
     if dark:
         return (f"Terrain {c['terrain']} (higher value, fire across a dark edge: {', '.join(dark)})", c["cc"])
     return (
@@ -43,7 +45,20 @@ def _fire_effects(s, e, c, name):
     # L746 [Heartbreak Ridge M5 p.34, mission special rule]: fire from the other side of the crest gets the crest
     # modifier; it is a fire effect of its own (6.4, Clarification 3), marked "crest"
     across = [x for x in dir_ if x[4] and geometry.crest_crossed(s, x[4], e["card"])]
-    for group, crest in (([x for x in dir_ if x not in across], ()), (across, ("crest",))):
+    # L803 [RULE 9.3.1 p.70]: fire from a unit with Passive IR takes no Light Level modifier; it is worked out on its
+    # own (marked "scope"), so the best VOF after the visibility modifiers counts (note to 9.3.2)
+    scoped = (
+        [x for x in dir_ if geometry.night_sight(s, s["units"].get(x[2]))]
+        if geometry.light_weather(s)[0] and not geometry.is_illuminated(s, e["card"])
+        else []
+    )
+    plain = [x for x in dir_ if x not in scoped]
+    for group, crest in (
+        ([x for x in plain if x not in across], ()),
+        ([x for x in plain if x in across], ("crest",)),
+        ([x for x in scoped if x not in across], ("scope",)),
+        ([x for x in scoped if x in across], ("crest", "scope")),
+    ):
         if not group:
             continue
         bd = min(group, key=lambda x: x[1])
@@ -60,6 +75,8 @@ def _fire_effects(s, e, c, name):
         candidate.append(("Mines! VOF (mine check lost)", mw, "Mines"))  # [RULE 7.9.1 p.54, 6.3.6]
     if e.get("booby_trap"):
         candidate.append(("Booby Trap VOF", e["booby_trap"], "Mines"))  # L709 [RULE 8.7.2 p.67]
+    if e.get("claymore"):
+        candidate.append(("Claymore VOF", e["claymore"], "Mines"))  # L803 [RULE 7.9.2 p.54], no visibility modifiers
     for sn, sz in s.get("sniper_targets", {}).items():
         if sz == name and sn in s["units"]:
             crest = ("crest",) if geometry.crest_crossed(s, s["units"][sn]["card"], e["card"]) else ()
@@ -69,7 +86,8 @@ def _fire_effects(s, e, c, name):
         crest = ("crest",) if e.get("grenade_crest", 0) >= len(e["grenade"]) else ()
         candidate.append(("Grenade VOF (cumulative)", sum(e["grenade"]), "G") + crest)
     if not candidate and c.get("grenade_miss"):
-        candidate.append(("Grenade Miss as VOF", -1, "G"))
+        # L809 [RULE 7.10.4 p.55]: "not a Grenade Attack VOF": like Automatic Weapons -1, visibility counts, no stacking
+        candidate.append(("Grenade Miss as VOF", -1, "A"))
     return candidate
 
 
@@ -77,7 +95,7 @@ def _rows_for(s, e, c, base):
     """NCM rows for one fire effect as the base VOF [RULE 6.4 p.45, Charts & Tables 1]."""
     type_ = base[2]
     rows = [(base[0], base[1])]
-    if len(base) > 3:  # L746
+    if "crest" in base[3:]:  # L746
         rows.append(("Fire across the crest (mission special rule)", (s.get("crest") or {}).get("ncm", 1)))
     if c.get("grenade_miss") and base[0] != "Grenade Miss as VOF":
         rows.append(("Grenade Miss", -1))
@@ -102,7 +120,7 @@ def _rows_for(s, e, c, base):
         rows.append(("Pinned", +1))
     if rules.EXPOSED in e["status"]:
         rows.append(("Exposed", -2))
-    if type_ in rules.TERRAIN_LIKE_INCOMING and c.get("burst") is not None:
+    if type_ in ("Incoming", "Indirect") and c.get("burst") is not None:  # L849: not for an Air Strike
         rows.append(("Burst symbol", c["burst"]))  # [RULE 5.2.3 p.36, Charts 1: only Incoming and indirect mortar fire]
     smoke = [x.get("value") or 0 for x in c.get("external", []) if x["type"] == "Smoke"]
     if smoke and type_ not in ("Incoming", "AirStrike", "Mines", "G") and max(smoke):
@@ -116,6 +134,8 @@ def _rows_for(s, e, c, base):
         if st > 3:
             rows.append((f"Stacking {st} steps under cover", -(st - 3)))
     sk = geometry.visibility_on_card(s, e["card"])
+    if "scope" in base[3:]:
+        sk = geometry.light_weather(s)[1]  # Passive IR: weather only
     if sk and type_ not in ("Incoming", "AirStrike", "G", "Mines", "FPL"):  # FPL: 7.2.4 no Limited Visibility modifiers
         il = geometry.illumination_value(s, e["card"])
         rows.append(
@@ -316,6 +336,11 @@ def drop_assets(s, e, name, prot, as_casualty=False, successor=None):
     if e.get("carries_ammo"):
         prot.append(f"{name}: carried ammo is lost (C6)")
         e.pop("carries_ammo")
+    keeps = successor and not as_casualty and ("options" not in s or state.option(s, "U7_lat_keeps_radio"))
+    if e.get("assets") and keeps:  # L820 [RULE 5.1.6E p.33]: a Paralyzed unit does not drop what it carries
+        s["units"][successor].setdefault("assets", []).extend(e["assets"])
+        prot.append(f"{successor} keeps Assets {', '.join(e['assets'])} [5.1.6E p.33]")
+        e["assets"] = []
     if e.get("assets"):  # [RULE 5.1.6E p.33, 6.4.3 p.47] assets drop onto the card
         c.setdefault("assets_ground", []).extend(e["assets"])
         prot.append(f"{name}: Assets {', '.join(e['assets'])} lie on {e['card']} (Pick Up 4.2.2h) [5.1.6E p.33]")
@@ -323,7 +348,7 @@ def drop_assets(s, e, name, prot, as_casualty=False, successor=None):
     gs = comms.radios_of(e)
     if not gs:
         return
-    if successor and not as_casualty and ("options" not in s or state.option(s, "U7_lat_keeps_radio")):
+    if keeps:
         s["units"][successor]["radio"] = [dict(g) for g in gs]
         prot.append(
             f"{successor} keeps {', '.join(g['type'] for g in gs)} (cannot give orders as a LAT){state.open_reading(s, 'U7_lat_keeps_radio')} [5.1.6E p.33]"
@@ -340,6 +365,15 @@ def drop_assets(s, e, name, prot, as_casualty=False, successor=None):
             )
         )
     e["radio"] = []
+
+
+def lose_items(e):
+    """[RULE 10.7 p.74]: what the unit carries leaves play with it."""
+    for f in ("assets", "radio", "lines"):
+        if e.get(f):
+            e[f] = []
+    for f in ("carries_casualties", "carries_ammo"):
+        e.pop(f, None)
 
 
 def remove_from_play(s, name, prot, reason, as_casualty=False, successor=None, captured=False):
@@ -613,8 +647,9 @@ def breakdown_step(s, name, code, prot):
                 successor=team_name,
             )
         elif kind == "VN":
-            # [Vietnam CSR 2 p.14] the last step of the section is one of its 1-step mortar teams (2/81mm TM, G!)
-            team_name = mortar_team_name(s, ("2/81mm TM", "1/81mm TM"))
+            # [Vietnam CSR 2 p.14] the last step of the section is one of its 1-step mortar teams (G!); L806: the
+            # lowest free counter number (E88), so 1/81mm TM unless that team already stands on its Fire Team side
+            team_name = mortar_team_name(s, ("1/81mm TM", "2/81mm TM"))
             team = mortar_team(s, e, team_name)
             team["status"] = [rules.PINNED]
             team["radio"] = [dict(g) for g in comms.radios_of(e)]
@@ -934,20 +969,15 @@ def out_of_ammo(s, n, e, prot):
         # without LOS (e.g. Illumination removed) the Cease Fire of cease_fire_on_los_loss follows; no VOF shift message
         # [RULE 6.3.2 p.43 example]: "The PDF stays the same ... but its VOF is moved to the adjacent card" (replaces)
         fire_card = fire.effective_fire_target(s, n)
-        if (
-            fire_card != e["card"]
-            and state.units_on(s, fire_card, e["side"])
-            and not state.valid_target(s, fire_card, e["side"])
-        ):
-            prot.append(
-                f"{n}: target {e['target']} now out of range and own units on {fire_card} along the PDF: Cease Fire, reopens per 6.1.1 [6.3.2, 6.1.1]"
+        e["_range_vof"] = fire_card
+        prot.append(
+            f"{n}: target {e['target']} now out of range (Close): PDF stays, VOF marker S moves to {fire_card} [6.3.2 p.43, 7.18.2]"
+            + (
+                f"; WATCH friendly fire: own units on {fire_card}"
+                if fire_card != e["card"] and state.units_on(s, fire_card, e["side"])
+                else ""
             )
-            fire.cease_fire(e)
-        else:
-            e["_range_vof"] = fire_card
-            prot.append(
-                f"{n}: target {e['target']} now out of range (Close): PDF stays, VOF marker S moves to {fire_card} [6.3.2 p.43, 7.18.2]"
-            )
+        )
 
 
 def ammo_surplus(s, n, e, from_, prot):
@@ -1111,7 +1141,7 @@ def can_capture(x):
     return (
         not x.get("vehicle")  # vehicles are no infantry captors
         and not state.pinned(x)
-        and x.get("vof_rating") is not None
+        and (x.get("vof_rating") is not None or fire.can_fire(x))  # L850: also an HQ on its Fire Team side
         and x["type"] not in (*PRISONER_TYPES, "Casualty")
     )
 
@@ -1135,7 +1165,7 @@ def _capture_group(s, g, captive, w, guard):
         raise rules.Violation(
             f"On {captive['card']} there is no Good Order unit and no unpinned Assault/Fire Team of the opposing side [RULE 8.15 p.69]"
         )
-    if w not in captor or not guard.get("vof_rating"):
+    if w not in captor:
         # the guard step must itself satisfy the captor conditions (unpinned infantry with a VOF)
         raise rules.Violation(
             f"Guard {w}: one step of an opposing, unpinned infantry unit (no vehicle, no Paralyzed/Litter Team) with a "
@@ -1213,18 +1243,13 @@ def _capture_casualties(s, captive, prot):
         )
 
 
-def _cease_fire_after_capture(s, captive, prot):
-    """Fire on the card whose only target were the prisoners: Cease Fire, then 6.1.1 anew [RULE 6.1.2, 6.3.3 p.43]."""
-    # [RULE 6.1.2, 6.3.3 p.43]: fire on the card whose only target were the prisoners: Cease Fire, then 6.1.1 anew
+def _fire_after_capture(s, captive, prot):
+    """L889 [RULE 6.1.1 p.39; rules forum] Fire at the card whose only target were the prisoners goes on."""
     card_id, side = captive["card"], state.opponent_of_side(captive["side"])
     if not state.valid_target(s, card_id, side):
         for n, e in s["units"].items():
             if e["side"] == side and fire.is_firing(e) and fire.effective_fire_target(s, n) == card_id:
-                fire.cease_fire(e)
-                prot.append(
-                    f"{n}: no target left on {card_id} after the capture: Cease Fire, opens fire anew per 6.1.1 [6.3.3]"
-                )
-        fire.open_fire(s, prot)
+                prot.append(fire.fires_on(s, n, card_id))
 
 
 def cmd_capture(s, args):
@@ -1256,7 +1281,7 @@ def cmd_capture(s, args):
         0, f"{', '.join(group)} ({captive['side']}) captured, Removed from Play{mk}; one guard step for all [8.15]"
     )
     _capture_casualties(s, captive, prot)
-    _cease_fire_after_capture(s, captive, prot)
+    _fire_after_capture(s, captive, prot)
     m = fire.update_activity(s)
     if m:
         prot.append(m)

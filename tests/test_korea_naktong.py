@@ -391,7 +391,7 @@ def test_package_infiltration_cards_follow_experience(b342):
 
 
 # ---- L498 Limited Visibility at the start of a turn: fire beyond the adjacent card lapses (9.1)
-def test_limited_visibility_ends_fire_beyond_adjacent(board):
+def test_limited_visibility_moves_the_vof_back_along_the_pdf(board):
     from fof import fire
 
     s = board
@@ -401,11 +401,11 @@ def test_limited_visibility_ends_fire_beyond_adjacent(board):
     s["sight"] = "limited"
     prot = []
     fire.cease_fire_on_los_loss(s, prot)
-    assert s["units"]["1/1"]["target"] is None and prot
+    assert s["units"]["1/1"]["target"] == "31" and fire.effective_fire_target(s, "1/1") == "21" and prot  # L889
 
 
 def test_end_turn_rechecks_los_after_new_visibility(board, quiet):
-    """L552 (review T3): turn 2 of the attempt plan is a night turn: the PDF two cards away lapses at the turn change."""
+    """L552 (review T3): turn 2 of the attempt plan is a night turn: the PDF two cards away stays, its VOF goes back to the adjacent card (L889)."""
     from fof import phase
 
     s = board
@@ -414,7 +414,7 @@ def test_end_turn_rechecks_los_after_new_visibility(board, quiet):
     s["units"]["1/1"] = unit("11", target="31")
     s["units"]["E"] = unit("31", side="Enemy")
     phase.cmd_end_turn(s, [])
-    assert s["turn"] == 2 and s["sight"] == "limited" and s["units"]["1/1"]["target"] is None
+    assert s["turn"] == 2 and s["sight"] == "limited" and s["units"]["1/1"]["_range_vof"] == "21"
 
 
 # ---- L499 Heat Casualty on a 2-step squad: the last step becomes a generic Fire Team (6.4.3)

@@ -263,8 +263,14 @@ def cmd_hq(s, args):
             k["available"], k["drawn"] = 1, [s["turn"], ph]
     if k["done"]:
         raise rules.Violation(f"{hq} has already ended its impulse this turn")
+    busy = s.get("active_hq")
+    if busy and busy != hq and (s["commands"].get(busy) or {}).get("available"):
+        # L873 [RULE 4.1 p.18]: use, save or lose the Commands before another HQ or Staff draws
+        raise rules.Violation(f"{busy} still has Commands in its impulse: end it first (done) [RULE 4.1 p.18]")
+    if busy != hq:  # the same HQ again: its impulse goes on, the actions made so far still count (4.2 p.21)
+        s["impulse_actions"] = {}
+        s["last_attempt"] = s["exhort_free"] = None
     s["active_hq"] = hq
-    s["impulse_actions"] = {}
     state.save_state(s, f"Impulse {hq} begins", None)
     if ph in ("3.3.2a", "3.3.2b"):
         print(
@@ -346,6 +352,8 @@ def cmd_card(s, args):
             vm, vof_name = -3, "Mines!-VOF"
         if enemy.sniper_on_card(s, e["card"]) and vm > -3:
             vm, vof_name = -3, "Sniper on the card (7.15)"  # [RULE 4.1.2B p.20, 7.15 p.57]
+        if e.get("grenade") and vm > -3:
+            vm, vof_name = -3, "Grenade VOF on the HQ"  # L844 [RULE 4.1.2B p.20]: the marker on the unit counts too
         if vm:
             mods.append((vof_name, vm))
         if s.get("activity") == "No Contact":
@@ -441,6 +449,8 @@ def cmd_gi(s, args):
         raise rules.Violation(
             "General Initiative: fof.py gi <card no|?> <small number in the star (not the helmet), unmodified> [RULE 3.3.2d p.16]"
         )
+    if s["commands"].get("GI", {}).get("drawn") == [s["turn"], "3.3.2d"]:
+        raise rules.Violation("General Initiative was already drawn this turn [RULE 3.3.2d p.16]")  # L873
     num, small_number = args[0], rules.int_value(args[1], "small number")
     total = small_number // 2 if s.get("single_platoon") else small_number
     o = options.parse_opts(args[2:])
@@ -449,8 +459,9 @@ def cmd_gi(s, args):
         gi_skill = "; " + _use_gi_skill(s, o["--skill-from"])
         total += 1
     s["commands"].setdefault("GI", {"available": 0, "saved": 0, "activated": False, "done": False})
-    s["commands"]["GI"].update(available=total, activated=True)  # activated: drawn this turn
+    s["commands"]["GI"].update(available=total, activated=True, drawn=[s["turn"], "3.3.2d"])
     s["active_hq"] = "GI"
+    s["last_attempt"] = s["exhort_free"] = None
     s["impulse_actions"] = {}
     txt = (
         f"General Initiative: Action card #{num}, small number {small_number}"
@@ -666,7 +677,7 @@ def check_move(s, e, n, target_card, action_id):
 
 def infiltrate_possible(s, e, target_card):
     """[RULE 5.1.4 p.32]: a friendly Good Order unit or an Assault/Fire Team (4.2.5 LAT list), not Exposed, without
-    tripod/H/mortar, with a VOF marker (or a Grenade Miss marker) on the origin or the destination card."""
+    tripod/H/mortar, with a VOF marker on the origin or the destination card."""
     if e["side"] != "US" or state.pinned(e) or state.fire_team_side(e) or rules.EXPOSED in e["status"]:
         return False
     if state.is_lat(e) and "4.2.2c" not in rules.LAT_ALLOWED.get(e["type"], ()):
@@ -687,14 +698,13 @@ def infiltrate_cards(s, e, action_id):
 
 
 def infiltration_marker(s, origin, target_card, vof=None):
-    """[RULE 5.1.4 p.32] a VOF marker (any side: K34, also the own Point Blank VOF) or a Grenade Miss marker on the
-    origin or the destination card. One test for check_move and infiltrate_possible; vof(card_id, side)
+    """[RULE 5.1.4 p.32] a VOF marker (any side: K34, also the own Point Blank VOF) on the origin or the destination
+    card; a lone Grenade Miss is a modifier and counts as VOF only in 3.7.4 (7.10.4, K133, L811). One test for check_move and infiltrate_possible; vof(card_id, side)
     may be a memoized lookup (check_move)."""
     vof = vof or (lambda card_id, side: fire.vof_against(s, card_id, side))
-    return any(
-        vof(k, "US") is not None or vof(k, "Enemy") is not None or state.card(s, k).get("grenade_miss")
-        for k in (origin, target_card)
-    )
+    return any(vof(k, "US") is not None or vof(k, "Enemy") is not None for k in (origin, target_card)) or any(
+        e.get("grenade") and e.get("card") in (origin, target_card) for e in s["units"].values()
+    )  # L863: a Grenade VOF marker on a unit is a VOF marker on the card
 
 
 _UNSET = object()
@@ -752,12 +762,7 @@ def move_unit(s, n, target_card, area, exposed, prot, open_all=True):
     destination = state.card(s, target_card)
     if state.card(s, from_).get("staging") and destination.get("staging"):
         exposed = False  # 5.1.3
-    if (
-        old_cover
-        and new_cover
-        and old_cover["type"] in ("Trench", "Bunker", "Pillbox")
-        and new_cover["type"] in ("Trench", "Bunker", "Pillbox")
-    ):
+    if old_cover and new_cover and old_cover["type"] in rules.FIXED_COVER and new_cover["type"] in rules.FIXED_COVER:
         exposed = False  # 5.1.2
     if exposed:
         mark(e, rules.EXPOSED)
@@ -1062,6 +1067,7 @@ def cmd_correct(s, args):
         state.card(s, card_id)["grenade_miss"] = True
         e["grenade"] = []
         e.pop("grenade_crest", None)
+        e.pop("grenade_dark", None)
         if (
             s["phase"] == "3.7.4"
             and n in s.get("combat_open", [])
@@ -1161,8 +1167,8 @@ def platoon_move_members(s, orig_name, orig, action_id):
             continue
         if e.get("on_board") or e.get("vehicle") or e.get("fpl"):
             continue  # vehicles and units on board move in phase 3.6, FPL guns not at all (7.2.4)
-        if action_id == "4.2.2d" and (e.get("tripod") or e.get("vof_rating") == "H"):
-            continue
+        if action_id == "4.2.2d" and (e.get("tripod") or e.get("vof_rating") == "H" or state.is_mortar(e)):
+            continue  # L846 [RULE 7.3.1 p.52]: a mortar unit never infiltrates, it stays behind
         single = "4.2.2a" if action_id == "4.2.2b" else "4.2.2c"
         if single in (s.get("impulse_actions") or {}).get(n, []):
             continue  # already moved/infiltrated in this impulse (4.2 p.21)
@@ -1190,14 +1196,23 @@ def _order_move_platoon(s, ctx):
             "No Good Order unit of the platoon without Exposed in communication on the HQ's card [RULE 4.2.2b p.23]"
         )
     with fire.cached(s):  # read-only checks of the same move: one fire map for all members
-        for n in candidate:
-            # legality of every member before the draw prompt, as 4.2.2c does
-            check_move(s, s["units"][n], n, target_card, ctx.action_id)
+        barred = {}
+        for n in candidate:  # legality of every member before the draw prompt, as 4.2.2c does
+            try:
+                check_move(s, s["units"][n], n, target_card, ctx.action_id)
+            except rules.Violation as v:
+                barred[n] = v
+    if len(barred) == len(candidate):
+        raise next(iter(barred.values()))
+    behind = [f"{n} stays behind: {v}" for n, v in barred.items()]
+    ctx.prot += behind  # L885: one member that may not go there does not hold up the platoon
+    candidate = [n for n in candidate if n not in barred]
     if ctx.action_id == "4.2.2d" and any(n not in result for n in candidate):
         raise rules.Violation(
             "Platoon Infiltrate: each unit draws itself (2 cards, own experience, Infiltrate symbol): --success="
             + ",".join(f"{n}:yes|no" for n in candidate)
             + " [RULE 4.2 Notes p.21]"
+            + "".join(f"; {x}" for x in behind)
         )
     for n in candidate:
         move_unit(
@@ -1538,6 +1553,7 @@ def _order_supplement_squad(s, ctx):
         or q["type"] != "Squad"
         or not state.good_order(q)
         or not (2 <= state.steps(q) <= 3)
+        or state.steps(q) >= (s.get("setup_units", {}).get(sq) or {}).get("steps", 4)  # L847: its counter is full
         or q["card"] != ctx.recipient["card"]
     ):
         raise rules.Violation(
@@ -1758,7 +1774,11 @@ def _platoon_fire_candidates(s, ctx, single):
     """Unpinned units of the platoon on the HQ's card that can make the single action now: (names, skip notes)."""
     candidate, skipped = [], []
     for n, e in s["units"].items():
-        if e["side"] != "US" or e["card"] != ctx.orig["card"] or state.pinned(e):
+        if e["side"] != "US" or e["card"] != ctx.orig["card"] or not state.good_order(e):
+            continue  # L845 [Action Menu 4.2.4c/h]: Good Order units of that platoon, no LATs or Fire Team sides
+        if n != ctx.orig_name and not (
+            e.get("platoon") == ctx.orig.get("platoon") or ctx.orig_name in e.get("attached_to", [])
+        ):
             continue
         if not ctx.late_order and single in s["impulse_actions"].get(n, []):
             skipped.append(f"{n}: already made its {rules.ACTIONS[single][0]} in this impulse [4.2 p.21]")
@@ -1951,6 +1971,7 @@ def _order_shift_fire(s, ctx):
                 target_card,
                 ha=geometry.height_bonus(s, e),
                 hb=geometry.card_height_bonus(s, target_card, "Enemy"),
+                daylight=geometry.night_sight(s, e),
             )
             if not geometry.in_range(s, e, target_card) or not los_ok:
                 # [RULE 6.1.2 p.39] the firing unit itself needs LOS and range to the new card; otherwise it ceases fire
@@ -2010,6 +2031,20 @@ def _order_4_2_1b(s, ctx):
     if ctx.success not in ("yes", "no"):
         raise rules.Violation("Exhort: draw one more Action card; --success=yes|no (symbol of the original attempt)")
     s["last_attempt"] = None
+    if last[1] in ("4.2.2c", "4.2.2g"):
+        # L876: the unit has moved already, a successful Exhort only takes the Exposed marker of the failure off
+        if ctx.success == "yes" and rules.EXPOSED in ctx.recipient["status"]:
+            ctx.recipient["status"].remove(rules.EXPOSED)
+        ctx.prot.append(
+            f"Exhort for {ctx.target_name} ({last[1]}): "
+            + (
+                "the infiltration succeeded after all, remove its Exposed marker"
+                if ctx.success == "yes"
+                else "again no success"
+            )
+            + " [RULE 4.2.1b p.22, 5.1.4 p.32]"
+        )
+        return
     if ctx.success == "yes":
         s["exhort_free"] = [ctx.target_name, last[1], s["phase"]]  # [RULE 4.2.1b p.22] 'Draw one more Action card'
     ctx.prot.append(
@@ -2285,6 +2320,8 @@ def resolve_originator(s, ctx):
                 f"{name} needs an HQ/Staff even under General Initiative: --originator=<HQ> [RULE 4.1.1 p.19, Clarification 3]"
             )
         ctx.orig = state.unit(s, ctx.orig_name)
+        if state.fire_team_side(ctx.orig) and ctx.target_name != ctx.orig_name:  # L874
+            raise rules.Violation(f"{ctx.orig_name} on its Fire Team side may only order itself [RULE 4.1.4 p.20]")
         if kind in ORIGINATOR_KINDS and not originator_eligible(ctx.orig, kind):
             # a PLT HQ may name itself as originator of its own platoon action under GI
             raise rules.Violation(
@@ -2355,7 +2392,7 @@ def apply_skill(s, ctx):
             raise rules.Violation(f"Skill in an order: {', '.join(list(SKILL_AUTO) + ['Extra Draw'])} [RULE 12.7 p.82]")
         if skill in SKILL_AUTO and action_id not in SKILL_AUTO[skill]:
             raise rules.Violation(f"{skill} only applies to {', '.join(SKILL_AUTO[skill])} [Player Aid 2, Skills]")
-        if skill in SKILL_AUTO and state.is_lat(recipient):
+        if state.is_lat(recipient) or state.fire_team_side(recipient):  # L875: Extra Draw and Fire Team sides too
             # L739 [RULE 12.7 p.82 'any unit in that platoon'; rules forum: 'A LAT is not part of a platoon so cannot
             # use a Skill']
             raise rules.Violation(
@@ -2447,6 +2484,7 @@ def pre_draw_checks(s, ctx):
             target_k,
             ha=geometry.height_bonus(s, recipient),
             hb=geometry.card_height_bonus(s, target_k, "Enemy"),
+            daylight=geometry.night_sight(s, recipient),  # [RULE 9.3.1 p.70] Passive IR Spots to full range
         )
         if not ok:
             raise rules.Violation(f"No LOS from {recipient['card']} to {target_k}: {reason}")
@@ -2532,7 +2570,7 @@ def draw_prompt(s, ctx):
     )
     kind = {"4.2.4b": "cf", "4.2.4d": "grenade", "4.2.4i": "cff", "4.2.4a": "spot"}.get(action_id, "other")
     ranged = action_id == "4.2.4d" and grenades.is_ranged(s, recipient, o)
-    watch = grenades.draw_watch(s, kind, recipient, ranged, skill=bool(ctx.skill_text))
+    watch = grenades.draw_watch(s, kind, recipient, ranged, skill=ctx.skill in SKILL_AUTO)
     if kind == "cff" and o.get("--target") in s["cards"] and "Illum" not in (agency or ""):
         watch = "; ".join(x for x in (watch, fire_support.cff_friendly_fire(s, recipient, o["--target"], agency)) if x)
     return msg + (" " + watch if watch else "")
@@ -2544,6 +2582,8 @@ def book_order(s, ctx):
     last = s.get("last_attempt")
     if success == "yes" and last and last[0] == ctx.target_name:
         s["last_attempt"] = None  # Exhort is for the last attempt, which has now succeeded
+    if success == "no" and ctx.action_id in ("4.2.2c", "4.2.2g") and not moved:
+        s["last_attempt"] = [ctx.target_name, ctx.action_id, s["phase"]]  # L876
     if ctx.after_exhort:
         s["exhort_free"] = None
     elif o.get("--free") != "yes":

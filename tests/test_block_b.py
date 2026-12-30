@@ -190,10 +190,10 @@ def test_infiltrate_after_own_point_blank_fire(board, monkeypatch):
     assert s["units"]["1/1"]["card"] == "32"
 
 
-# ---- B8 (review V4): a lifted Incoming gives the unit under it its old target back in 3.7.1
+# ---- B8 (review V4): after a lifted Incoming the unit under it fires on its own card (L889)
 
 
-def test_incoming_removed_in_3_7_1_restores_the_old_target(board):
+def test_incoming_removed_in_3_7_1_leaves_the_fire_on_the_own_card(board):
     from fof import fire, phase
 
     s = board
@@ -205,7 +205,7 @@ def test_incoming_removed_in_3_7_1_restores_the_old_target(board):
     fire.cease_fire_on_los_loss(s, [])
     assert s["units"]["1/1"]["target"] == "11" and s["units"]["1/1"]["_smoke_target"] == "22"
     phase._enter_3_7_1(s, [])
-    assert s["units"]["1/1"]["target"] == "22" and fire.vof_against(s, "22", "Enemy") is not None
+    assert s["units"]["1/1"]["target"] == "11" and "_smoke_target" not in s["units"]["1/1"]
 
 
 # ---- B9 (review C2/C9): reconstitute a PLT HQ from the active Staff; only PLT HQs

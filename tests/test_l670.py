@@ -56,7 +56,7 @@ def test_retreat_ends_under_the_only_cover_marker(retreat_board):
     assert s["units"]["PT"]["card"] == "12" and s["units"]["PT"]["area"] == "C1"
 
 
-def test_retreat_with_two_cover_markers_asks_for_a_random_number(retreat_board):
+def test_retreat_with_two_cover_markers_asks_the_player(retreat_board):
     from fof import phase, rules
 
     s = retreat_board
@@ -64,7 +64,7 @@ def test_retreat_with_two_cover_markers_asks_for_a_random_number(retreat_board):
         {"id": "C1", "type": "Foxholes", "value": 1},
         {"id": "C2", "type": "Foxholes", "value": 1},
     ]
-    with pytest.raises(rules.Violation, match="C1, C2.*column 2"):
+    with pytest.raises(rules.Violation, match="C1, C2, the player chooses"):
         phase.cmd_retreat(s, ["PT", "12"])
     assert s["units"]["PT"]["card"] == "22"  # nothing booked
     phase.cmd_retreat(s, ["PT", "12", "--area=C2"])

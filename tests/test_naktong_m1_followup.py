@@ -235,7 +235,7 @@ def test_enemy_teams_with_a_leader_reconstitute_within_their_firepower(board, qu
     board["units"]["Leader"]["status"].clear()
     e["vof_rating"] = "A"
     ctx = enemy.EnemyActionCtx(a="attempt to reconstitute squad", action=enemy.REC, e=e, n="Fire Team 1", o={})
-    with pytest.raises(rules.Violation, match="2 cards .* of the Leader"):
+    with pytest.raises(rules.Violation, match="3 cards .* of the Leader"):
         enemy._enemy_reconstitute(board, ctx)
     ctx.o = {"--success": "yes"}
     with pytest.raises(rules.Violation, match="R# column 2: 1 = 1/Gp, 2 = 2/Gp"):
@@ -377,9 +377,9 @@ def test_sniper_opens_fire_on_the_card_with_a_leader(board):
     board["units"].update(
         {
             "Sniper": unit("31", side="Enemy", vof="S!", steps=1),
-            "1/1": unit("21", steps=3),
+            "1/1": unit("21", steps=3, target="31"),
             "HQ": dict(_hq("1"), card="22", area="open", target=None),
-            "MG": unit("23", vof="A", steps=1),
+            "MG": unit("23", vof="A", steps=1, target="31"),
         }
     )
     sn = board["units"]["Sniper"]

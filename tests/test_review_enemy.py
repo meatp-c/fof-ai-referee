@@ -211,7 +211,7 @@ def test_m22_event_fall_back_like_the_activity_check(board):
     assert g1["card"] == "32" and "deep_bunker" not in g1
     assert board["units"]["LT"]["card"] == "21" and any("no Fall Back possible" in x for x in prot)
     assert board["units"]["G3"]["card"] == "33" and any("G3: no card behind 33" in x for x in prot)
-    assert set(board["event_units"]) == {"G1", "LT", "G3"}
+    assert set(board["event_units"]) == {"G1"}  # L859: the two that stay keep their Activity Check
 
 
 # ---- M20, M23, M25, M27, M28, M11
@@ -319,7 +319,9 @@ def test_h12_missing_or_bad_arguments_are_violations(board):
             fn(board, args)
     with pytest.raises(rules.Violation, match="whole number"):
         contact.building_cover(board, "21", "x", None)
-    board.update(turn=2, phase="3.1", event_tables={"friendly": [], "enemy": []})
+    board.update(
+        turn=2, phase="3.1", event_tables={"friendly": [{"id": "x", "text": "X", "r": {"2-9": "1"}}], "enemy": []}
+    )
     with pytest.raises(rules.Violation, match="whole number"):
         events.cmd_event(board, ["5", "yes", "x"])
 
@@ -449,13 +451,13 @@ def test_chart_row_ids_and_tactic_columns(board):
     assert row == "P1 Pinned, opponent on card, without cover (With Leader, 8.9)" and col == "4"
 
 
-def test_l644_point_blank_fire_ends_when_its_target_leaves_the_map(board):
-    """L644 [6.3.4]: the last enemy on the card moves off the map; the Point Blank fire cannot follow and ceases."""
+def test_l889_point_blank_fire_goes_on_when_its_target_leaves_the_map(board):
+    """L889 [6.1.1]: the last enemy on the card moves off the map; the Point Blank fire cannot follow and goes on."""
     from fof import enemy
 
     board["units"]["US1"] = unit("21", target="21")
     board["units"]["G1"] = _german("21")
     prot = []
     enemy.remove_enemy(board, "G1", prot, reason="Overrun", moved=True)
-    assert board["units"]["US1"]["target"] is None
-    assert any("cannot follow: Cease Fire" in p for p in prot)
+    assert board["units"]["US1"]["target"] == "21"
+    assert any("keeps firing there" in p for p in prot)

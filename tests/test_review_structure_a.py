@@ -154,6 +154,7 @@ def test_vehicle_concentrate_fire_marks_the_whole_stack(board):
     s["units"]["E1"] = unit("23", side="Enemy", area="C1")
     s["units"]["E2"] = unit("23", side="Enemy", area="C1")
     s["units"]["E3"] = unit("23", side="Enemy")
+    s["units"]["Sherman 1"] = sherman("22")
     prot = []
     vehicles.run_cf(s, "Sherman 1", vehicles.make_step("cf", target="E1", success=True, critical=False), prot)
     assert [s["units"][n].get("cf", 0) for n in ("E1", "E2", "E3")] == [1, 1, 0]

@@ -10,14 +10,14 @@ from conftest import unit
 
 
 # ---- L678
-def test_retreat_prefers_the_card_with_a_free_cover_marker(board):
+def test_retreat_ignores_cover_markers_when_choosing_the_card(board):
     from fof import phase
 
     board["units"]["E1"] = unit("33", side="Enemy", target="22")
     board["units"]["PT"] = unit("22", type="Paralyzed Team", steps=1, vof=None)
     assert phase.retreat_cards(board, board["units"]["PT"]) == ["11", "12", "13"]
     board["cards"]["13"]["cover"] = [{"id": "C1", "type": "Foxholes", "value": 1}]
-    assert phase.retreat_cards(board, board["units"]["PT"]) == ["13"]
+    assert phase.retreat_cards(board, board["units"]["PT"]) == ["11", "12", "13"]  # L819
     board["units"]["E2"] = unit("13", side="Enemy", area="C1")  # the marker is taken by the enemy
     assert phase.retreat_cards(board, board["units"]["PT"]) == ["11", "12", "13"]
 

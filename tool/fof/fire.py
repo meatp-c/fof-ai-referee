@@ -12,6 +12,22 @@ from . import geometry, rules, state
 RCL_WEAPONS = ("57mm RCL", "75mm RCL")
 
 
+def is_rcl(e):
+    """L825: a recoilless rifle by its weapon name, whatever the model ('Type 36 57mm RCL')."""
+    return "RCL" in (e.get("at_weapon") or "")
+
+
+def mortar_terrain_ban(s, card_id):
+    """Terrain a mortar may not fire from [RULE 7.3.1 p.53]: Woods, a card marked for it, the campaign's list."""
+    c = state.card(s, card_id)
+    if "Woods" in c.get("terrain", "") or c.get("mortar_banned"):
+        return "Mortars do not fire from Woods [RULE 7.3.1 p.53, FM1 p.36]"
+    banned = [x for x in s.get("no_mortar_fire_from") or [] if x in (c.get("terrain") or "")]
+    if banned:  # [Vietnam CSR 9 p.15] no mortar fire out of Jungle
+        return f"Mortars do not fire from {banned[0]} [campaign special rule]"
+    return None
+
+
 def can_fire(e):
     if state.in_deep_bunker(e):
         return False  # units inside a Deep Bunker place no VOF [rules.DEEP_BUNKER_REF]
@@ -60,8 +76,9 @@ def effective_fire_target(s, n):
         return target_card
     hi = state.range_limits(s, e)[1]
     last_in_range = None
+    sight = not _sight_lost(s, e, target_card)
     for k in geometry.line_between(s, e["card"], target_card) or []:
-        if geometry.distance(s, e["card"], k) > hi:
+        if geometry.distance(s, e["card"], k) > hi or not (sight or _los_from(s, e, k).ok):
             # [RULE 6.3.2 p.43 example, 7.18.2] out of range (e.g. Out of Ammo: range Close): "The PDF stays the same but
             # its VOF is moved to the adjacent card"; the VOF lies on the last card in range along the PDF
             return last_in_range or e["card"]
@@ -80,9 +97,39 @@ def effective_fire_target(s, n):
             occupants = []
         if occupants:
             return k
-    if geometry.distance(s, e["card"], target_card) > hi:
+    if geometry.distance(s, e["card"], target_card) > hi or not sight:
         return last_in_range or e["card"]
     return target_card
+
+
+def _sight_lost(s, e, target_card):
+    """L889 [RULE 6.1.2, 9.1; rules forum] The target is out of sight for another reason than smoke (light, a revealed
+    card): the PDF stays, the VOF goes back to the closest occupied card in LOS, or to the last card in LOS."""
+    if e.get("support_fire"):
+        return False  # L737: a Tank Support Area has no LOS of its own
+    r = _los_from(s, e, target_card)
+    return not r.ok and r.code not in ("blocked_between", "blocked_out", "staging", "not_straight", "crest")
+
+
+def fires_on(s, n, card_id):
+    """L889 [RULE 6.1.1 p.39] the line for a unit whose last target is
+    gone. The enemy gets its Cease Fire by 8.6.4."""
+    return f"{n}: no target left on {card_id}, keeps firing there until " + (
+        "the Cease Fire of 8.6.4 [6.1.1]"
+        if s["units"][n]["side"] == "Enemy"
+        else "a Cease Fire or Shift Fire order or a move; ammo is used on [6.1.1, 6.1.2]"
+    )
+
+
+def idle_fire(s):
+    """L889: units of the player that fire at a card without a target, {card: [units]}."""
+    out = {}
+    for n, e in s["units"].items():
+        if e["side"] == "US" and e.get("card") in s["cards"] and is_firing(e) and not e.get("fpl_firing"):
+            k = effective_fire_target(s, n)
+            if not state.valid_target(s, k, "US"):
+                out.setdefault(k, []).append(n)
+    return out
 
 
 def grazing(e):
@@ -135,7 +182,8 @@ def grazing_cards(s, n):
             k,
             ha=geometry.height_bonus(s, e),
             hb=geometry.card_height_bonus(s, k, geometry.opponent_of(e)),
-            daylight=bool(e.get("fpl_firing")),  # [RULE 7.2.4 p.52] FPL: no Limited Visibility range restriction
+            # [RULE 7.2.4 p.52] FPL: no Limited Visibility range restriction; 9.3.1 Passive IR
+            daylight=bool(e.get("fpl_firing")) or geometry.night_sight(s, e),
         )
         if not ok:
             break
@@ -225,20 +273,38 @@ def vof_against(s, card_id, side, ignore_mines=False):
 def any_vof(s, card_id):
     """L756: a VOF marker of either side lies on the card. The Rally Actions and Infiltrate ask for 'any VOF marker' on
     the card [Action Menu 4.2.3, 5.1.4], so the player's own Point Blank VOF counts too, though it hits only the enemy."""
-    return any(vof_against(s, card_id, side) is not None for side in ("US", "Enemy"))
+    return any(vof_against(s, card_id, side) is not None for side in ("US", "Enemy")) or any(
+        e.get("grenade") and e.get("card") == card_id for e in s["units"].values()
+    )  # L863: a Grenade VOF marker on a unit is a VOF marker on the card
 
 
 def pdfs_to(s, card_id, target_side):
-    """Cards from which fire of the opposing side affects card_id from outside."""
-    side = state.opponent_of_side(target_side)
-    return {e["card"] for _n, e in firing_at(s, card_id, keep=lambda e: e["card"] != card_id and e["side"] == side)}
+    """Cards from which fire of the opposing side affects card_id from outside; target_side None: fire of either side."""
+    side = target_side and state.opponent_of_side(target_side)
+    return {
+        e["card"] for _n, e in firing_at(s, card_id, keep=lambda e: e["card"] != card_id and side in (None, e["side"]))
+    }
+
+
+def clear_fired_over(s, e, prot):
+    """[RULE 8.4.4 p.65] An enemy unit that opens fire through PC markers at its own elevation level removes them; a
+    mortar fires over them (rules forum). L853: at every opening of fire, not only when a package is placed."""
+    if e["side"] != "Enemy" or not e.get("target") or e["target"] == e["card"] or state.is_mortar(e):
+        return
+    level = state.card(s, e["card"]).get("elevation", 1)
+    for between in geometry.line_between(s, e["card"], e["target"]) or []:
+        cb = state.card(s, between)
+        if cb.get("pc") and cb.get("elevation", 1) == level:
+            state.clear_pc(cb, promote=False)
+            prot.append(f"PC marker on {between} removed (fired over) [8.4.4]")
 
 
 def crossfire(s, card_id, target_side):
-    """6.2.4: two or more PDFs from different directions from outside."""
+    """6.2.4: two or more PDFs from different directions from outside. L852: the PDFs of both sides count together (the
+    example of 6.3.5: own fire that goes on plus the enemy's), the modifier affects the whole card."""
     own_card = state.card(s, card_id)
     dir_name = set()
-    for k in pdfs_to(s, card_id, target_side):
+    for k in pdfs_to(s, card_id, None):
         source_card = state.card(s, k)
         dr, dc = source_card["row"] - own_card["row"], source_card["column"] - own_card["column"]
         dir_name.add(((dr > 0) - (dr < 0), (dc > 0) - (dc < 0)))
@@ -253,7 +319,9 @@ def expected_activity(s):
     vk += [
         e["card"]
         for e in s["units"].values()
-        if e.get("booby_trap") and e.get("card") in s["cards"] and e["card"] not in vk
+        if (e.get("booby_trap") or e.get("claymore") or e.get("grenade"))  # L850: a Grenade VOF marker as well
+        and e.get("card") in s["cards"]
+        and e["card"] not in vk
     ]
     occupants = [k for k in vk if state.units_on(s, k)]
     spotted = any(e["side"] == "Enemy" and e.get("spotted") for e in s["units"].values())
@@ -278,18 +346,15 @@ def update_activity(s):
 
 def fire_position_forbidden(s, e):
     """Reason why a unit may not fire at all from its card, otherwise None."""
-    if e.get("at_weapon") in RCL_WEAPONS:
+    if is_rcl(e):
         cv = geometry.cover_marker(s, e)
         if cv and cv["type"] in rules.NO_FIRE_FROM_COVER:
             # [RULE 7.4 p.54] 'No rocket launcher or recoilless rifle may fire from Building, Bunker, Cave or Pillbox cover'
             return "Rocket launchers/RCL do not fire from Building/Bunker/Cave/Pillbox [RULE 7.4 p.54]"
     if state.is_mortar(e) and not state.fire_team_side(e):
-        c = state.card(s, e["card"])
-        if "Woods" in c.get("terrain", "") or c.get("mortar_banned"):
-            return "Mortars do not fire from Woods [RULE 7.3.1 p.53, FM1 p.36]"
-        banned = [x for x in s.get("no_mortar_fire_from") or [] if x in (c.get("terrain") or "")]
-        if banned:  # [Vietnam CSR 9 p.15] no mortar fire out of Jungle
-            return f"Mortars do not fire from {banned[0]} [campaign special rule]"
+        ban = mortar_terrain_ban(s, e["card"])
+        if ban:
+            return ban
         cv = geometry.cover_marker(s, e)
         if cv and cv["type"] in rules.NO_FIRE_FROM_COVER:  # Light/Strong Building are the CSR 8 names
             return "Mortars do not fire from Building/Bunker/Cave/Pillbox [RULE 7.3.1 p.52]"
@@ -306,6 +371,7 @@ def _reaches(s, e, card_id, arc):
             card_id,
             ha=geometry.height_bonus(s, e),
             hb=geometry.card_height_bonus(s, card_id, geometry.opponent_of(e)),
+            daylight=geometry.night_sight(s, e),
         )[0]
     ):
         return False
@@ -402,11 +468,11 @@ def _sniper_targets(s, e, candidate):
         nearest = min(geometry.distance(s, e["card"], k) for k in led)
         return [k for k in led if geometry.distance(s, e["card"], k) == nearest]
 
-    def strength(k):  # lowest VOF value any unit of the card projects, then most steps
+    def strength(k):  # lowest VOF value any unit of the card projects (L864: it has to be firing), then most steps
         vof = [
             rules.VOF_VALUE.get("Pinned" if state.pinned(x) else current_vof_rating(x, False), 99)
             for x in on[k]
-            if x["side"] == side and can_fire(x)
+            if x["side"] == side and is_firing(x)
         ]
         return (min(vof, default=99), -sum(state.steps(x) for x in on[k]))
 
@@ -416,7 +482,7 @@ def _sniper_targets(s, e, candidate):
 
 def _narrow_targets(s, n, e, candidate):
     """The fire target among the candidates [6.1.1]: Point Blank first, then the card units of this card already fire
-    at; US units the closest card (tie: the one with the strongest fire at them), enemies the card with most steps."""
+    at; US units the closest card (tie: the one projecting the strongest VOF), enemies the card with most steps."""
     if e["card"] in candidate:
         # [RULE 6.2.1b p.42] "If units from both sides occupy a card, they fire at each other"
         candidate = [e["card"]]
@@ -442,7 +508,16 @@ def _narrow_targets(s, n, e, candidate):
     nearest = min(geometry.distance(s, e["card"], k) for k in candidate)
     candidate = [k for k in candidate if geometry.distance(s, e["card"], k) == nearest]
     if len(candidate) > 1:
-        vof_from = {k: min([x[1] for x in vof_entries(s, e["card"]) if x[4] == k], default=99) for k in candidate}
+        # L815 [RULE 6.1.1 p.39]: the strongest enemy VOF a card projects counts wherever it lands, not only on the firer
+        # L817: with it the -3 of a Sniper and the active Fire Mission of a spotter, both projected by their own card
+        snipers = {x for names in state.sniper_vof_cards(s).values() for x in names}
+        vof_from = dict.fromkeys(candidate, 99)
+        for c in s["cards"]:
+            for x in vof_entries(s, c):
+                shooter = s["units"].get(x[2], {})
+                if shooter.get("side") == "Enemy" and shooter.get("card") in vof_from:
+                    value = min(x[1], -3) if x[2] in snipers else x[1]
+                    vof_from[shooter["card"]] = min(vof_from[shooter["card"]], value)
         candidate = [k for k in candidate if vof_from[k] == min(vof_from.values())]
     return candidate
 
@@ -503,6 +578,7 @@ def open_fire(s, prot, only=None):
         )
         if not crossfire_before and crossfire(s, target, opponent):
             prot.append(f"Crossfire marker on {target} (PDFs from two directions) [6.2.4]")
+        clear_fired_over(s, e, prot)
 
 
 def carried_markers(e):
@@ -650,6 +726,7 @@ def _fire_follows_from_same_card(s, n, e, origin, prot):
                     e["card"],
                     ha=geometry.height_bonus(s, f),
                     hb=geometry.card_height_bonus(s, e["card"], geometry.opponent_of(f)),
+                    daylight=geometry.night_sight(s, f),
                 )
                 if ok and geometry.in_range(s, f, e["card"]) and e["card"] in fire_candidates(s, m):
                     set_target(f, e["card"])
@@ -659,10 +736,7 @@ def _fire_follows_from_same_card(s, n, e, origin, prot):
                         + " [6.3.4 p.44]"
                     )
                 else:
-                    cease_fire(f)
-                    prot.append(
-                        f"{m}: last Point Blank target left {f['card']}, cannot follow: Cease Fire, opens fire anew per 6.1.1 [6.3.4, 6.3.3]"
-                    )
+                    prot.append(fires_on(s, m, f["card"]))
 
 
 def _fire_follows_along_pdf(s, n, e, origin, prot):
@@ -753,6 +827,7 @@ def _los_from(s, e, target):
         target,
         ha=geometry.height_bonus(s, e),
         hb=geometry.card_height_bonus(s, target, geometry.opponent_of(e)),
+        daylight=bool(e.get("fpl_firing")) or geometry.night_sight(s, e),
     )
 
 
@@ -764,7 +839,7 @@ def classify_los_loss(s, n, e):
     if e.get("support_fire"):
         return None  # L737: fire from a Tank Support Area ends in Clean Up with the smoke signal
     if target_card and target_card == e.get("card") and e.get("_smoke_target") and e["card"] in s["cards"]:
-        # smoke/Incoming on the own card has lifted: back to the former target if still possible
+        # smoke/Incoming on the own card has lifted: the target is chosen anew (L807)
         if geometry.blocks_los(state.card(s, e["card"]), False, s):
             return None
         old = e["_smoke_target"]
@@ -786,17 +861,14 @@ def classify_los_loss(s, n, e):
     if r.code == "blocked_between":
         # [RULE 6.1.2 p.44]: a block on an intervening card is no Cease Fire; the VOF sits on the blocking card
         return "blocked_between", effective_fire_target(s, n)
-    if r.ok and not geometry.in_range(s, e, target_card):
-        # [RULE 6.3.2 p.43 example]: out of range (Out of Ammo): the PDF stays, the VOF moves to the last card in range
-        fire_card = effective_fire_target(s, n)
-        own = (
-            fire_card != e["card"]
-            and bool(state.units_on(s, fire_card, e["side"]))
-            and not state.valid_target(s, fire_card, e["side"])
-        )
-        return "out_of_range", (fire_card, own)
     if r.code == "blocked_out":
         return "smoke_on_own_card", r
+    if r.code not in ("not_straight", "staging", "crest") and not (r.ok and geometry.in_range(s, e, target_card)):
+        # [RULE 6.3.2 p.43 example]: out of range (Out of Ammo) or, L889, out of sight (night, a revealed card): the PDF
+        # stays, the VOF moves back along it
+        fire_card = effective_fire_target(s, n)
+        own = fire_card != e["card"] and bool(state.units_on(s, fire_card, e["side"]))
+        return "out_of_range", (fire_card, own, "out of range" if r.ok else "out of sight")
     if not r.ok:
         return "lost", r
     return "in_view", r
@@ -807,16 +879,10 @@ def apply_los_loss(s, n, e, outcome, prot):
     kind, data = outcome
     target_card = e.get("target")
     if kind == "smoke_lifted":
-        old, valid = data
+        # L889 (rules forum, replaces L807): the PDF went with the smoke; the unit goes on firing on its own card
+        # until it is brought under control
         e.pop("_smoke_target")
-        if valid:
-            e["target"] = old
-            prot.append(f"{n}: smoke/Incoming on {e['card']} lifted, fires again at {old} along the PDF [6.1.2]")
-        else:
-            cease_fire(e)
-            prot.append(
-                f"{n}: smoke/Incoming on {e['card']} lifted, former target {old} no longer valid: Cease Fire, opens fire anew per 6.1.1 [6.3.3]"
-            )
+        prot.append(f"Smoke/Incoming on {e['card']} lifted. " + fires_on(s, n, e["card"]))
         return
     if kind == "blocked_between":
         if e.get("_vof_blocked") != data:
@@ -828,17 +894,12 @@ def apply_los_loss(s, n, e, outcome, prot):
     if e.pop("_vof_blocked", None):
         prot.append(f"{n}: block lifted, VOF back on {effective_fire_target(s, n)} [6.1.2]")
     if kind == "out_of_range":
-        fire_card, own = data
-        if own:
-            # [RULE 6.1.1 p.40 example 2, K16] the VOF would lie on own units: no fire at all
-            cease_fire(e)
-            prot.append(
-                f"{n} ceases fire on {target_card}: out of range and own units on {fire_card} along the PDF [6.3.2, 6.1.1]"
-            )
-        elif e.get("_range_vof") != fire_card:
+        fire_card, own, why = data
+        if e.get("_range_vof") != fire_card:
             e["_range_vof"] = fire_card
             prot.append(
-                f"{n}: {target_card} out of range, PDF stays, VOF marker moves to {fire_card} [6.3.2 p.43, 7.18.2]"
+                f"{n}: {target_card} {why}, PDF stays, VOF marker moves to {fire_card} [6.3.2 p.43, 6.1.2, 7.18.2]"
+                + (f"; WATCH friendly fire: own units on {fire_card}" if own else "")
             )
         return
     if e.pop("_range_vof", None) and data.ok:
@@ -865,12 +926,20 @@ def apply_los_loss(s, n, e, outcome, prot):
 
 
 def cease_fire_on_los_loss(s, prot):
-    """[RULE 6.1.2, 9.1, 9.2.1] Target no longer in LOS/range (e.g. Illumination removed in Clean Up): cease fire.
+    """[RULE 6.1.2, 9.1, 9.2.1] Target no longer in LOS/range (e.g. Illumination removed in Clean Up): the VOF moves
+    back along the PDF, no Cease Fire (L889).
     Unit by unit: classify, then apply (a unit's outcome is decided on the board as left by the units before it)."""
     for n, e in s["units"].items():
         outcome = classify_los_loss(s, n, e)
         if outcome is not None:
             apply_los_loss(s, n, e, outcome, prot)
+
+
+def sight_changed(s, prot):
+    """L881 [RULE 6.1.1, 6.1.2] light, illumination or a revealed card changes the LOS: the VOF of fire that lost
+    its target moves back along the PDF, idle units that see a new target open fire."""
+    cease_fire_on_los_loss(s, prot)
+    open_fire(s, prot)
 
 
 def enemy_cease_fire(s, prot):
@@ -881,7 +950,9 @@ def enemy_cease_fire(s, prot):
             # while the VOF sits on a blocking card (_vof_blocked), the last card in range
             # (_range_vof) or the own card under smoke (_smoke_target), the PDF target decides, not the VOF card
             check = e.get("_smoke_target") or (
-                e["target"] if e.get("_vof_blocked") or e.get("_range_vof") else target_card
+                e["target"]
+                if e.get("_vof_blocked") or (e.get("_range_vof") and not _sight_lost(s, e, e["target"]))
+                else target_card  # L889: a target out of sight is none, the card the VOF went back to decides
             )
             if check not in s["cards"] or not state.valid_target(s, check, "Enemy"):
                 cease_fire(e)

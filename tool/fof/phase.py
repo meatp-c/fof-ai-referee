@@ -194,6 +194,8 @@ def _enter_3_3_1a(s, prot):
 
 
 def _enter_3_3_1b(s, prot):
+    for card_id, names in sorted(fire.idle_fire(s).items()):  # L889
+        prot.append(f"Still firing at {card_id} without a target: {', '.join(names)} [6.1.1]")
     if any(e["type"] == "Runner" for e in s["units"].values()):
         comms.deliver_runner(s, prot)
 
@@ -244,10 +246,26 @@ def _enter_3_7_1(s, prot):
                         prot.append(f"Package '{pk['name']}' available again [8.3]")
         for x in c.get("external", []):
             if x["type"] == "Pending":
-                x["type"] = "AirStrike" if x.pop("air", None) else "Incoming"  # L696 [RULE 7.16.2 G p.58]
+                air = x.pop("air", None)
+                x["type"] = x.pop("vof_type", None) or ("AirStrike" if air else "Incoming")  # L696 [7.16.2 G p.58]
+                if x["type"] not in ("AirStrike", "Incoming"):
+                    # L803 [RULE 10.8.5 p.76]: Attack Helicopters attack again on the next turn, then leave
+                    x["until_turn"] = s["turn"] + (0 if x.pop("last_turn", None) else 1)  # L838: redirected flight
                 changed = True
+                blocks = x["type"] in ("AirStrike", "Incoming")  # L824: the VOF of Attack Helicopters blocks no LOS
                 prot.append(
-                    f"{card_id}: flip Pending Fire Mission to its active side ({rules.VOF_NAME[x['type']].rstrip('!')} {x['value']}); units there lose LOS out of the card [3.7.1, 5.4]"
+                    f"{card_id}: flip Pending Fire Mission to its active side ({rules.VOF_NAME[x['type']].rstrip('!')} {x['value']})"
+                    + (
+                        "; units there lose LOS out of the card [3.7.1, 5.4]"
+                        if blocks
+                        else "; LOS stays"
+                        + (
+                            ", the markers stay for a second attack next turn"
+                            if x["until_turn"] > s["turn"]
+                            else ", second and last turn of the flight"
+                        )
+                        + " [10.8.5 p.76]"
+                    )
                 )
     changed |= defense.fpf_renew(s, prot)
     if changed:
@@ -258,9 +276,21 @@ def _enter_3_7_1(s, prot):
 
 
 def _enter_3_7_2(s, prot):
+    for k in sorted(k for k, c in s["cards"].items() if c.get("pc") and c["pc"] != "?"):
+        if state.aircraft_on(s, k) and not state.units_on(s, k, "US"):
+            # L839 [RULE 8.4.3 p.64, mission note]: only an aircraft triggers the marker; when every package of the
+            # letter opens fire, none has an effect and there is no contact
+            c = state.card(s, k)
+            tab = contact._pc_table(s, c)[0]
+            if all(s["packages"][p].get("place_vof", True) for p in tab if p in s.get("packages", {})):
+                prot.append(
+                    f"PC {c['pc']} on {k}: triggered by {s['gunship']['name']} alone, every package of that letter "
+                    "would have no effect: No Contact without a draw, remove the marker [8.4.3 p.64]"
+                )
+                state.clear_pc(c)
     # [RULE 8.2.4 p.62] listed alphabetically by PC letter (A before B before C), card number only within a letter
     open_reading = sorted(
-        (k for k, c in s["cards"].items() if c.get("pc") and state.units_on(s, k, "US")),
+        (k for k, c in s["cards"].items() if c.get("pc") and state.pc_trigger(s, k)),
         key=lambda k: (str(s["cards"][k]["pc"]), k),
     )
     if any(c.get("pc") == "?" for c in s["cards"].values()):
@@ -284,7 +314,11 @@ def _enter_3_7_2(s, prot):
 def _enter_3_7_3(s, prot):
     for n, e in s["units"].items():
         # a Grenade VOF marker on the unit's stack is a VOF marker too (3.7.3 'not under a VOF marker')
-        if state.pinned(e) and fire.vof_against(s, e["card"], e["side"]) is None and not e.get("grenade"):
+        if (
+            state.pinned(e)
+            and fire.vof_against(s, e["card"], e["side"]) is None
+            and not (e.get("grenade") or e.get("claymore") or e.get("booby_trap"))  # L850: these are VOF markers too
+        ):
             e["status"].remove(rules.PINNED)
             prot.append(
                 f"{n}: remove Pinned marker (no VOF on {e['card']}); if the unit fires, its VOF becomes Basic again [3.7.3]"
@@ -313,6 +347,7 @@ def _open_combat_effects(s, prot):
             or state.card(s, e["card"]).get("grenade_miss")
             or e.get("mine_hit")
             or e.get("booby_trap")
+            or e.get("claymore")
         )
     ]
     prot.append(
@@ -397,6 +432,10 @@ def _leave_setup(s, prot):
 
 def _leave_event_draw(s, prot):
     if s.get("event_tables") and s["turn"] >= 2 and s.get("events_done") != [s["turn"], s["phase"]]:
+        if not events.has_column(s, s["phase"] == "3.1") and not (
+            s["phase"] != "3.1" and events.planned_counter_attack(s)
+        ):
+            return  # L836: no column for this turn, no draw
         if s["phase"] != "3.1" and events.planned_counter_attack(s):
             raise rules.Violation(
                 "Planned Counter Attack this turn, no draw: fof.py event ? no (booked automatically as Counter Attack) [MSR 1]"
@@ -433,7 +472,8 @@ def _leave_3_3_1c(s, prot):
     open_reading = [
         n
         for n, k in s["commands"].items()
-        if k["activated"] and not k["done"] and s["units"].get(n, {}).get("level") != "CO"
+        if k["activated"] and not k["done"] and s["units"].get(n, {"level": "CO"}).get("level") != "CO"
+        # L877: an activated Staff that has left play has no impulse any more
     ]
     if open_reading:
         raise rules.Violation(f"Activated HQs without impulse: {', '.join(open_reading)} [RULE 3.3.1c p.15]")
@@ -472,7 +512,7 @@ def _leave_3_3_2b(s, prot):
 
 
 def _leave_3_6(s, prot):
-    if s.get("helicopters"):
+    if s.get("helicopters") is not None:  # also after the last one was shot down: its teams may owe a HIT (L878)
         from . import helicopter
 
         helicopter.check_held(s)
@@ -483,7 +523,7 @@ def _leave_3_6(s, prot):
 
 
 def _leave_3_7_2(s, prot):
-    open_reading = [k for k, c in s["cards"].items() if c.get("pc") and state.units_on(s, k, "US")]
+    open_reading = [k for k, c in s["cards"].items() if c.get("pc") and state.pc_trigger(s, k)]
     if open_reading:
         raise rules.Violation(
             f"PC markers with friendly units not yet resolved: {', '.join(open_reading)} [RULE 3.7.2 p.17]"
@@ -529,6 +569,7 @@ LEAVE_CHECKS = (
     ({"3.6"}, False, _leave_3_6),
     ({"3.7.2"}, False, _leave_3_7_2),
     (lambda s: {enemy.enemy_segments(s)[1]}, False, _leave_enemy_check),
+    (lambda s: {enemy.enemy_segments(s)[1], "3.7.2"}, True, defense.claymore_trigger),
     ({"3.7.4"}, False, _leave_combat_effects),
     (None, False, _leave_fire_targets),
 )
@@ -554,6 +595,15 @@ def check_next_phase(s, args, ids, prot):
         new = ids[i + 1]
         if new in rules.FROM_TURN_2 and s["turn"] == 1:
             prot.append(f"{new} does not apply in turn 1, skipped")
+            new = ids[i + 2]
+        elif (
+            new in rules.FROM_TURN_2
+            and new != "3.1"
+            and s.get("event_tables")
+            and not events.has_column(s, False)
+            and not events.planned_counter_attack(s)
+        ):
+            prot.append(f"{new}: the enemy event table of this mission has no column for turn {s['turn']}, skipped")
             new = ids[i + 2]
         elif new in rules.FROM_TURN_2 and s.get("no_events"):
             prot.append(f"{new} does not apply, no events in this mission (FM1 p.38/p.40), skipped")
@@ -698,10 +748,10 @@ def must_retreat(s, e):
 
 def retreat_cards(s, e):
     """[RULE 3.5.2 p.16] One card towards the own edge: first cards without VOF, then the best Cover & Concealment
-    value (terrain C&C plus the best free Cover marker, K34). Returns the ties. On a map without a Staging Area
+    value, just the number on the card without Cover markers (L819, unlike Fall Back). Returns the ties. On a map without a Staging Area
     (helicopter assault) there is no own edge: US teams head for the Landing Zone (3.5.2 with 11.1.3), i.e. to an adjacent
-    card closer to the Landing Zone (L801); a team on the Landing Zone itself and the enemy take any adjacent card
-    by the same two priorities (own reading, K113)."""
+    card closer to the Landing Zone (L801); a team on the Landing Zone itself takes any adjacent card by the same two
+    priorities (own reading, K113), the enemy one away from the closest US units (L813, K120)."""
     cur = state.card(s, e["card"])
     step = -1 if e["side"] == "US" else 1
     cands = [
@@ -711,23 +761,42 @@ def retreat_cards(s, e):
         and geometry.step_ok(s, e["card"], k)
         and not (e["side"] == "US" and c.get("outside"))
     ]
-    if s.get("no_staging"):  # never onto a card the opponent holds
-        other = {x["card"] for x in s["units"].values() if x["side"] != e["side"]}
-        cands = [k for k in cands if k not in other]
-        lz = helicopter.lz_card(s) if e["side"] == "US" else None
+    if s.get("no_staging"):
+        lz = (helicopter.lz_card(s) or (s.get("perimeter") or {}).get("center")) if e["side"] == "US" else None
+        if s.get("perimeter") and e["side"] == "US":  # L803: no unit leaves the perimeter
+            cands = [k for k in cands if defense.behind_mlr(s, k)]
         if lz in s["cards"] and e["card"] != lz:
             here = geometry.distance(s, e["card"], lz)
             cands = [k for k in cands if geometry.distance(s, k, lz) < here]
+        # L816 [RULE 3.5.2 p.16]: retreat overrides the movement limits, a card the opponent holds only if no other is left
+        other = {x["card"] for x in s["units"].values() if x["side"] != e["side"]}
+        cands = [k for k in cands if k not in other] or cands
+    if e["side"] == "Enemy" and (positions := _enemy_retreat_positions(s, e)):
+        cands = [k for k in cands if (state.card(s, k)["row"], state.card(s, k)["column"]) in positions] or cands
     if not cands:
         return []
     free = [k for k in cands if not fire.vof_against(s, k, e["side"])] or cands
 
-    def cover_value(k):  # terrain C&C plus the best free Cover marker, as for Fall Back (K34, L678)
-        markers = [cv["value"] for cv in state.free_cover(s, k, side=e["side"], steps=state.steps(e))]
-        return (state.card(s, k).get("cc") or 0) + (max(markers) if markers else 0)
+    def cover_value(k):
+        return state.card(s, k).get("cc") or 0
 
     best = max(cover_value(k) for k in free)
     return sorted(k for k in free if cover_value(k) == best)
+
+
+def _enemy_retreat_positions(s, e):
+    """L813 [RULE 3.5.2 p.16, 8.6.3 note p.67, K120]: in a mission without an
+    enemy side the edge of the enemy is the way away from the closest US units, as for Fall Back."""
+    sides = enemy.fall_back_sides(s, e)
+    return [p for ps in sides.values() for p in ps] if sides else None
+
+
+def _enemy_at_its_edge(s, e):
+    """[RULE 3.5.2 p.16] an enemy unit on a card at its edge of the map retreats off the map."""
+    sides = enemy.fall_back_sides(s, e)
+    if sides:  # L813: every direction away from the US units has to lead over the edge
+        return all(enemy.fall_back_offmap(s, e, ps) for ps in sides.values())
+    return state.card(s, e["card"])["row"] >= state.top_row(s)
 
 
 def cmd_retreat(s, args):
@@ -762,13 +831,13 @@ def cmd_retreat(s, args):
     if area is None:
         area = "open"
         if e["side"] == "US" and not state.card(s, target).get("staging"):
-            # E181: the destination is chosen by the best C&C and Cover markers count for it (K34), so the team ends
-            # under a Cover marker of that card if one is free; several markers: random by R# (L671)
+            # L819: a retreating US team may move directly under a free Cover marker, the player's choice; one marker:
+            # taken unless --area=open, several: the player names it
             free = [cv["id"] for cv in state.free_cover(s, target, "US", steps=state.steps(e))]
             if len(free) > 1:
                 raise rules.Violation(
-                    f"{n}: {target} has the Cover markers {', '.join(free)}: random choice by R# (column {len(free)}), "
-                    f'then fof.py retreat "{n}" {target} --area=<id> (or --area=open) [RULE 3.5.2 p.16, E181]'
+                    f"{n}: {target} has the Cover markers {', '.join(free)}, the player chooses: "
+                    f'fof.py retreat "{n}" {target} --area=<id> (or --area=open) [RULE 3.5.2 p.16]'
                 )
             if free:
                 area = free[0]
@@ -782,11 +851,13 @@ def cmd_retreat(s, args):
         prot.append(f"{n} picks up a Casualty on {origin} (Casualty marker goes with it) [3.5.2 p.16]")
     # through the one move path of each side (Grenade VOF becomes a Grenade Miss, mines, ammo surplus,
     # phone line, fire after the move) instead of moving the counter by hand
+    if e["type"] == "Paralyzed Team":  # L820 [RULE 5.1.6E p.33]: forced to move, it leaves its Assets behind
+        combat.drop_assets(s, e, n, prot)
     prot.append(f"{n} retreats from {origin} [3.5.2 p.16]")
     if e["side"] == "US":
         commands.move_unit(
             s, n, target, area, exposed=True, prot=prot
-        )  # 3.5.2 names no area; E181 puts the team under a free Cover marker of the destination card
+        )  # 3.5.2 names no area; the team may go under a free Cover marker there
     else:
         enemy.move_enemy(s, n, target, prot, cover=False, how="retreats", rule="3.5.2")
     note = fire.update_activity(s)  # the VOF the team left behind may have been the second occupied card under fire
@@ -804,7 +875,7 @@ def check_retreat(s, prot):
             e["type"] in ("Paralyzed Team", "Litter Team")
             and must_retreat(s, e)
             and e["side"] == "Enemy"
-            and state.card(s, e["card"])["row"] >= state.top_row(s)
+            and _enemy_at_its_edge(s, e)
         ):
             # [RULE 3.5.2 p.16] "Enemy units who retreat from a card at their side's edge of the map will retreat off the
             # map. Remove them from play. Do not extend the map." Litter Teams too, with their Casualty
@@ -836,6 +907,8 @@ def campaign_clean_up(s, prot):
             prot.append(f"{n}: remove from the Mine marker [3.8 p.17]")
         if e.pop("booby_trap", None):
             prot.append(f"{n}: remove the Booby Trap marker [8.7.2 p.67]")
+        if e.pop("claymore", None):
+            prot.append(f"{n}: remove the Claymore marker [7.9.2 p.54]")
         if e.get("ammo_empty"):
             combat.out_of_ammo(s, n, e, prot)
         if e.get("pdf_only"):
@@ -852,8 +925,14 @@ def campaign_clean_up(s, prot):
             if x["type"] == "Mines" and x.get("active"):
                 x["active"] = False
                 prot.append(f"{card_id}: Mine marker back to the Draw 3 side [3.8 p.17]")
+        for x in [x for x in c.get("external", []) if x.get("until_turn") and x["until_turn"] <= s["turn"]]:
+            c["external"].remove(x)
+            prot.append(
+                f"{card_id}: remove the marker of {x.get('agency') or x.get('source')} (second turn over) [10.8.5 p.76]"
+            )
         if c.pop("pyro", None):
             prot.append(f"{card_id}: remove pyrotechnics [3.8 p.17]")
+    s.pop("strobe_marks", None)
     if s.get("pc_refill") and s.get("type") == "offensive":
         # L707 [Heartbreak Ridge CSR 4 p.13] 'In Offensive missions, during the Clean Up Phase, place a new PC marker
         # on any cards that have no US units present (as per setup map for that mission).' Enemy units on the card
@@ -971,6 +1050,7 @@ def clean_up_units(s, prot):
         if e.get("grenade"):
             e["grenade"] = []
             e.pop("grenade_crest", None)
+            e.pop("grenade_dark", None)
             prot.append(f"{n}: remove Grenade VOF")
         if e.pop("grenade_critical", None):
             prot.append(f"{n}: remove Critical Hit Grenade marker [7.10.3]")

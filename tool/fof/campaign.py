@@ -31,7 +31,7 @@ def is_cleared(s, k):
 
 
 def is_secured(s, k):
-    return is_cleared(s, k) and bool(state.units_on(s, k, "US"))
+    return is_cleared(s, k) and state.pc_trigger(s, k)  # L839: an aircraft on the card occupies it too
 
 
 def secured_for_reattempt(s, k):
@@ -90,7 +90,8 @@ def xp_mission_end(s, prot):
     if s.get("type") == "defensive":
         from . import defense
 
-        return defense.xp_mission_end(s, prot)
+        defense.xp_mission_end(s, prot)
+        return xp_leftovers(s, prot)  # L843: enemy Casualties left on the map score in a defense as well
     tab = s["campaign"].get("xp_table", {})
     assigned = s.setdefault("xp_cards", [])
     objectives = s.get("objectives", {})
@@ -125,6 +126,11 @@ def xp_mission_end(s, prot):
                 prot,
             )
             assigned.append(k)
+    xp_leftovers(s, prot)
+
+
+def xp_leftovers(s, prot):
+    """End of an attempt: enemy Casualties inflicted and still on the map, and destroyed bunkers (campaign tables)."""
     for k, c in sorted(s["cards"].items()):
         if c.get("casualties_enemy") and xp_table(s, "uncaptured_casualty_step"):
             xp_uncaptured(s, c["casualties_enemy"], k, prot)
@@ -987,10 +993,12 @@ REATTEMPT_DROPPED_FIELDS = (
     "cf_critical",
     "mine_hit",
     "booby_trap",
+    "claymore",
     "pdf_only",
     "indirect",
     "ammo_empty",
     "no_fire_until_clean_up",
+    "carries_casualties",  # L886 (3.9 step 6): the casualties leave the board
 )
 
 

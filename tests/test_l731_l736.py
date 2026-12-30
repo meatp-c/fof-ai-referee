@@ -37,7 +37,7 @@ def test_l734_closest_card_without_a_step_is_not_offered(cli_game, board, fof_cl
     s = campaign_board(board)
     s.update(no_diagonal=True, phase="3.4.2", turn=2, activity="Contact")
     s["units"]["E1"] = unit("21", side="Enemy", type_name="Squad X", steps=2)
-    s["units"]["US1"] = unit("11")
+    s["units"]["US1"] = unit("11", target="21")  # its VOF on 21 makes the Infiltration possible at all (L829)
     s["units"]["US2"] = unit("12")  # diagonal from 21: closest, but no step card
     cli_game(**s)
     code, out = fof_cli("enemyaction", "E1", "Infiltrate to nearest opponent")

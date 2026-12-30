@@ -211,6 +211,8 @@ def unit_text(n, e):
         st.append("under Mine marker")
     if e.get("booby_trap"):
         st.append(f"Booby Trap {e['booby_trap']}")
+    if e.get("claymore"):
+        st.append(f"Claymore {e['claymore']}")
     if e.get("assets"):
         st.append("Assets " + "/".join(e["assets"]))
     if e.get("lines"):
@@ -336,6 +338,8 @@ def card_markers(s, card_id, k):
         )
     if s["sight"] == "limited" and geometry.is_illuminated(s, card_id):
         extra.append(f"illuminated (visibility {geometry.visibility_on_card(s, card_id):+d})")
+    if k.get("claymore"):
+        extra.append(f"Claymore x{k['claymore']}")
     if k.get("pc"):
         extra.append("PC " + k["pc"])
     if k.get("casualties"):

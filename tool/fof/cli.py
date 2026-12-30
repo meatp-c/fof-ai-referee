@@ -162,6 +162,18 @@ COMMANDS = [
     ("done", "commands.cmd_done", "done", "end the impulse, save Commands"),
     ("retreat", "phase.cmd_retreat", "retreat <unit> [<card>]", "3.5.2 retreat of a Paralyzed/Litter Team"),
     (
+        "gunship",
+        "fire_support.cmd_gunship",
+        "gunship <card> [--vof=<card>,..] [--illum=<card>,..]",
+        "10.8.7 move the Fixed Wing Gunship and place its VOF and illumination markers (phase 3.6)",
+    ),
+    (
+        "claymore",
+        "defense.cmd_claymore",
+        "claymore <card> <unit>",
+        "7.9.2 the Claymore of a card against the unit drawn by R#",
+    ),
+    (
         "undo",
         "history.cmd_undo",
         "undo <entry no> --reason=..",
@@ -313,6 +325,8 @@ MIN_ARGS = {
     "terrain": 2,
     "extend": 3,
     "objective": 2,
+    "claymore": 2,
+    "gunship": 1,
     "set": 2,
     "setup": 1,
     "multistory": 1,

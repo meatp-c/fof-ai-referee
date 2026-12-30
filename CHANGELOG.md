@@ -5,6 +5,68 @@ Naktong River, 3 Korea Heartbreak Ridge, 4 Vietnam), the second new missions or 
 fixes only. `python3 tool/fof.py version` prints the version of your copy. Up to 3.2.0 the releases were counted (first
 to sixteenth release); their version numbers were assigned afterwards.
 
+## 4.1.0 (2026-12-30)
+The second Vietnam mission, a night defense held as a box of cards, played at the table once to the end, and a review of
+the whole engine that corrects several rules used in every campaign. If you update in the middle of a mission, read the
+list of the third review first: units now go on firing until ordered to stop, and Crossfire counts the PDFs of both sides.
+
+The building blocks of the mission:
+- L803: a defensive position as a perimeter (setup key `perimeter`: centre card and the cards around it): PC markers by turn for the centre and the perimeter cards, a placement table per triggering card, no unit leaves the position, Advance Straight Ahead heads for the perimeter and then for the centre, objective and Experience per Secured perimeter card. Setup rules may name cards instead of rows; a card for units the mission sets aside. Claymores (7.9.2): `objective claymore <card>`, `claymore <card> <unit>`. Passive IR (9.3.1): the asset Starlight Scope lets a squad fire and Spot to full range without the Light Level modifier. Strobe lights mark for an Air Strike at night (`--asset=Strobe`). Fixed Wing Gunship (10.8.7): `gunship <card> [--vof=..] [--illum=..]`. Attack Helicopters (10.8.5) by event, called like an Air Strike, with an optional adjacent card; Reaction Fire against them stays with the player.
+
+Found in a third review of the whole engine (L840 to L890): four independent readings, every serious finding backed by a script, then random games with random orders over all missions and 16 more tests built on worked examples of the rulebook. What changes at the table:
+- Your units never cease fire by themselves (6.1.1, L889). After a capture, when the last Point Blank target has gone where the fire cannot follow, and when Smoke or Incoming on their own card lifts, they go on firing at that card and use ammunition until a Cease Fire or Shift Fire order or a move. When the light goes, the PDF stays and the VOF moves back to the closest occupied card in sight, your own units included. The start of the Command Phase lists units that still fire without a target. The enemy ceases fire at the times of 8.6.4 as before.
+- Crossfire counts the PDFs of both sides (6.2.4, example of 6.3.5): own fire from one direction and enemy fire from another give the marker, and it affects every unit on the card (L852).
+- An enemy that opens fire across a PC marker at its own elevation removes it every time, not only when its package is placed; mortars fire over it (8.4.4, L853).
+- Passengers share the fate of their vehicle (10.7): Casualties when it brews up, one Fire Team with a HIT per step when it is knocked out, off the map on a Retreat (L856). A transport helicopter in direct support unloads and takes off only after the fire on it is booked (11.1.5, L884).
+- A Grenade VOF marker counts as a VOF marker for the Command draw of an HQ on it (-3), for infiltration, Rally and the Activity level (L844, L850, L863); a ranged Grenade Attack across a dark edge uses the higher Cover & Concealment (5.2.3, L854); a unit on its Fire Team side answers only a successful one (7.10.5, L855).
+- Platoon Concentrate Fire and Platoon Grenade Attack take only Good Order units of that platoon (L845). Platoon Infiltrate leaves mortars behind instead of failing (L846), and one member that may not move no longer holds up the platoon (L885). Supplement Squad does not go above the strength of the counter (L847).
+- One impulse at a time: another HQ only after `done`, General Initiative once per turn (L873). Exhort only in the impulse of the failed attempt; after a failed infiltration it takes the Exposed marker off (L876). No Skills for Limited Action Teams (L875).
+- Movement signals do not move vehicles and respect the stacking limit (L861).
+- Enemy: spotters prefer a card with a vehicle (8.10, L857), leaders without a printed VOF make no Grenade Attack (L858), a leader adds a card to a Call for Fire and to a reconstitution (8.9, L888), Rally and Fall Back events cost the Activity Check only for units that act (L859), a unit checks once per turn (L866), snipers rank the VOF that is really projected (L864), the enemy Target marker stays when an event removes the spotters (L868), no G! package against a lone vehicle (L865).
+- The Burst value does not apply to an Air Strike (L849). Concentrate Fire of a vehicle costs ammunition (L871).
+- In defensive missions enemy Casualties and bunkers not captured score at the end too (L843). An event that displaces machine guns works in Vietnam (L851).
+- Light, illumination and revealed cards adjust the fire at once, with every marker line (L881). Fewer refused bookings: the Activity level follows the board at every save (L841).
+- Smaller fixes: L840, L842, L848, L860, L862, L867, L869, L870, L872, L874, L877 to L880, L882, L883, L886, L887, L890.
+
+Found by reading the rules sentence by sentence against the code (night and illumination, Claymores, retreat, fire targets, Fixed Wing Gunship, Attack Helicopters; L836 to L839):
+- L839: an aircraft of the player occupies its card: a Cleared card with only the Fixed Wing Gunship on it counts as Secured, and a PC marker there is resolved (packages that open fire have no effect on it; a letter with only such packages is No Contact without a draw).
+- L838: Attack Helicopters in their second turn can be sent to a new target by a new call with a mark, without a new mission (10.8.5); only one flight can be in play at once.
+- L837: a Short on an Air Strike uses the mark of the calling observer when several marks lie on the map.
+- L836: an event table without a column for the current turn gives no event and asks for no draw (a mission may print its enemy events for fewer turns than it lasts).
+
+Found in a dry run before the second try (L825 to L835): the mission tables read against the book, every package placed from every card of the position, and 34 random games over the whole sequence of play.
+- L835: text only (a resupply helicopter on a mission without coloured smoke).
+- L834: an enemy Call for Fire is booked only on the card the priorities of 8.10 name.
+- L833: a Fall Back event that leads away from the closest unit of the player towards the best terrain (setup key `away`), for missions without an enemy side.
+- L832: an enemy team that cannot fall back anywhere is told to redraw at once.
+- L831: when a PDF bars the diagonal step of an Advance Straight Ahead towards a perimeter, the unit takes the next best card (5.1.2).
+- L830: when a lone mortar opens fire by 8.6.5, the Activity level follows in the same step; the booking was refused before.
+- L829: an enemy Infiltrate that is not possible (no VOF marker on either card, tripod or H VOF, mortar, Exposed) is played as Advance Straight Ahead, as the key of the Enemy Activity chart says. Until now the unit made a plain move towards the closest opposing unit.
+- L828: Enemy Activity chart, offensive row for A, G! and H units with a target along their PDF: the Assault and Overrun columns were swapped (since October 2026). If you played Overrun or Assault missions with the tool, these units acted on the wrong column.
+- L827: at Limited Visibility a package can ask for a map extension beyond one card when illumination gives the LOS (9.2.1).
+- L826: a mortar unit of a package that opens fire is not placed on a card mortars may not fire from; the direction is redrawn.
+- L825: a recoilless rifle team keeps the cover of its package instead of a building it may not fire from (7.4).
+
+Found in play of that mission (L806 to L824), a night defense lost by one card at the first try:
+- L824: the flip text of a Pending marker of Attack Helicopters no longer claims a loss of LOS; their VOF blocks none and stays for the second attack.
+- L823: with a MEDEVAC LZ the marker is named so, and it needs a card with a helicopter icon.
+- L822: on a perimeter map the Fixed Wing Gunship stays on the cards of the position; its markers reach the adjacent cards.
+- L821: mission data only (a Human Wave package placed on one card).
+- L820: a unit whose last step becomes a team hands its Assets to the team, not only the radio (5.1.6E); a Paralyzed Team forced to retreat leaves Assets and radio on its card.
+- L819: the card of an automatic retreat (3.5.2) is chosen by the printed Cover & Concealment alone; under which free Cover marker a team of the player ends is the player's choice (`--area`).
+- L818: with the option that keeps weaker VOF markers, an All Pinned marker is announced beside another marker only when every unit firing at the card from outside is Pinned (6.2.2); Point Blank markers are unchanged.
+- L817, L815: a unit of the player between equally close target cards takes the one projecting the strongest VOF wherever that VOF lands (6.1.1), the -3 of a Sniper and the active Fire Mission of a spotter included; a random draw only on a real tie.
+- L816: an automatic retreat may lead to a card the opponent holds when no other card is left (3.5.2).
+- L814: an enemy unit on its Fire Team side rallies as Green.
+- L813: in a mission without an enemy side, enemy Paralyzed and Litter Teams retreat away from the closest units of the player and off the map at any edge in that direction.
+- L812: a Ranged Grenade Attack is refused only when an enemy on the own card is Spotted or fires at it (7.10.1), not for an Unspotted spotter there.
+- L811: a lone Grenade Miss marker allows no Infiltration (5.1.4); it counts as a VOF only in the Combat Effects Segment.
+- L810: an enemy weapons team that flips to its Fire Team side with its last shot opens fire at once.
+- L809: a lone Grenade Miss counts like Automatic Weapons -1 in the NCM: visibility modifiers apply, no stacking penalty (7.10.4).
+- L807: when smoke or Incoming on a unit's own card ends, its old PDF is not remembered (what the unit does then: replaced by L889).
+- L806: the last step of a mortar section takes the lowest free team counter.
+- L805, L804, L808: mission data only.
+
 ## 4.0.0 (2026-12-26)
 A third campaign: the first Vietnam mission, a helicopter assault in four waves onto a Landing Zone in the middle of a
 map without a Staging Area, played at the table to the end (ten turns, after one restart), with the Between Mission

@@ -207,6 +207,8 @@ def _plan(s, args, prot):
 def secondary_lz(s, card_id, what):
     """[RULE 11.1.3 p.78, 4.2.1l] a Landing Zone other than the planned one: helicopter icon and coloured smoke."""
     c = state.card(s, card_id)
+    if c.get("helicopter") and s.get("lz_without_smoke"):
+        return  # L803: the mission asks for a Landing Zone but for no coloured smoke
     if not c.get("helicopter") or not set(c.get("pyro") or []) & set(rules.PYRO_COLOR):
         raise rules.Violation(
             f"{what}: {card_id} needs a helicopter icon and coloured smoke this turn (pyro <unit> <colour>, order "
@@ -357,8 +359,9 @@ def _activate(s, args, prot):
     if h["area"] in ("IN", "LOITER"):
         if not lz:
             raise rules.Violation(
-                f"{args[0]} is about to land: --lz=<card with a helicopter icon that shows coloured smoke this turn> "
-                "[RULE 11.1.1 p.78, 11.1.3 p.78]"
+                f"{args[0]} is about to land: --lz=<card with a helicopter icon"
+                + ("" if s.get("lz_without_smoke") else " that shows coloured smoke this turn")
+                + "> [RULE 11.1.1 p.78, 11.1.3 p.78]"
             )
         secondary_lz(s, lz, f"heli activate {args[0]} --lz={lz}")
         h["lz"] = lz
@@ -386,14 +389,14 @@ def resupply(s, ev, o, prot):
     }  # fmt: skip
     prot.append(
         f"Ammo Resupply: {name} with {ev.get('ammo', 4)} {kind} ammo in the Pick-Up Zone; each move needs an Activate "
-        f'order of the CO HQ (heli activate "{name}"), the landing a Landing Zone under coloured smoke [MSR 2, 11.1.1]'
+        f'order of the CO HQ (heli activate "{name}"), the landing a Landing Zone '
+        + ("with a helicopter icon, no smoke needed" if s.get("lz_without_smoke") else "under coloured smoke")
+        + " [mission special rule, 11.1.1]"
     )
 
 
 def _advance_direct(s, n, h, prot):
     """One step of a helicopter in direct support (11.1.1): in the air it has to move every turn."""
-    from . import campaign
-
     active = h.get("activated") == s["turn"]
     if h["area"] == "OUT":
         h["area"] = "PZ"
@@ -406,24 +409,48 @@ def _advance_direct(s, n, h, prot):
         if active and h.get("lz"):
             lz = h.pop("lz")
             h["area"] = lz
-            _watch_landing(s, lz, prot)
-            depot = state.card(s, lz).setdefault("ammo", {})
-            for kind, pts in (h.pop("cargo", None) or {}).items():
-                depot[kind] = depot.get(kind, 0) + pts
-                prot.append(f"{n} lands on {lz}: {pts} {kind} ammo dropped, ammo marker on the card [11.1.1, 7.18.3]")
+            if any(under_fire(s, lz)):  # L884 [RULE 11.1.5 p.79]: first the fire on it, then it unloads
+                _watch_landing(s, lz, prot)
+                h["holding"] = True
+                prot.append(
+                    f"{n} lands on {lz} under fire: its load stays on board until 'heli result \"{n}\" <result>'"
+                )
+            else:
+                _drop_load(s, n, h, prot)
         else:
             h["area"] = "LOITER" if h["area"] == "IN" else "OUT"
             prot.append(f"{n}: no Landing Zone, to {AREAS[h['area']]} [RULE 11.1.1 p.78, 11.1.2 p.78]")
-    else:  # on the map: it picks up the casualties of its card and leaves
-        c = state.card(s, h["area"])
-        if c.get("casualties"):
-            cas = c["casualties"]
-            s["evacuated"] = s.get("evacuated", 0) + cas
-            campaign.book_xp(s, cas * (campaign.xp_table(s, "evacuated") or 1), f"{cas} casualties flown out", prot)
-            c["casualties"] = 0
-            prot.append(f"{n} takes {cas} casualties from {h['area']}: evacuated [MSR 2]")
-        prot.append(f"{n}: takes off from {h['area']} to Outbound")
-        h["area"] = "OUT"
+    elif fire.any_vof(s, h["area"]):  # L884 [RULE 11.1.5 p.79]: the VOF on the card once more at the take-off
+        h["leaving"] = True
+        prot.append(
+            f"WATCH {n} takes off from {h['area']} under VOF [RULE 11.1.5 p.79]: resolve the VOF on the card against it "
+            f'(10.5.3, defensive value UH-1 +0), then heli result "{n}" ' + "|".join(RESULTS)
+        )
+    else:
+        _fly_out(s, n, h, prot)
+
+
+def _drop_load(s, n, h, prot):
+    """The load of a helicopter in direct support becomes an ammo marker on its card (11.1.1, 7.18.3)."""
+    depot = state.card(s, h["area"]).setdefault("ammo", {})
+    for kind, pts in (h.pop("cargo", None) or {}).items():
+        depot[kind] = depot.get(kind, 0) + pts
+        prot.append(f"{n} lands on {h['area']}: {pts} {kind} ammo dropped, ammo marker on the card [11.1.1, 7.18.3]")
+
+
+def _fly_out(s, n, h, prot):
+    """A helicopter in direct support picks up the casualties of its card and leaves."""
+    from . import campaign
+
+    c = state.card(s, h["area"])
+    if c.get("casualties"):
+        cas = c["casualties"]
+        s["evacuated"] = s.get("evacuated", 0) + cas
+        campaign.book_xp(s, cas * (campaign.xp_table(s, "evacuated") or 1), f"{cas} casualties flown out", prot)
+        c["casualties"] = 0
+        prot.append(f"{n} takes {cas} casualties from {h['area']}: evacuated [MSR 2]")
+    prot.append(f"{n}: takes off from {h['area']} to Outbound")
+    h.update(area="OUT", moved=s["turn"])
 
 
 def _result(s, args, prot):
@@ -453,7 +480,9 @@ def _result(s, args, prot):
     h.pop("holding", None)
     leaving = h.pop("leaving", None)
     riders = passengers(s, name)
-    if res == "ok" and leaving:
+    if res == "ok" and h.get("direct"):
+        (_fly_out if leaving else _drop_load)(s, name, h, prot)
+    elif res == "ok" and leaving:
         _take_off(s, name)
         prot.append(f"{name}: takes off from {lz} to Outbound")
     elif res == "ok":
@@ -492,6 +521,7 @@ def _result(s, args, prot):
                 e = s["units"][p]
                 e.pop("aboard")
                 place(s, p, lz)
+                combat.lose_items(e)  # L856: everything it carried is lost
                 for _ in range(state.steps(e)):
                     combat.make_casualty(s, e, prot, p)
                     steps += 1

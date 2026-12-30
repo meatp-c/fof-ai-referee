@@ -133,20 +133,21 @@ def load_state() -> GameState:
 HISTORY_KEEP = 40
 
 
-def save_snapshot(num: int, text: str) -> None:
-    """Keep the state after protocol entry num as history/<num>.json; prune snapshots older than HISTORY_KEEP entries."""
+def save_snapshot(num: int, text: str, keep: int | None = None) -> None:
+    """Keep the state after protocol entry num as history/<num>.json; prune snapshots older than HISTORY_KEEP entries.
+    L880: keep names one that is still needed (the start of a long Combat Effects Segment)."""
     d = game_dir() / HISTORY_DIR
     try:
         d.mkdir(exist_ok=True)
         target = d / f"{num}.json"
         oldest = d / f"{num - HISTORY_KEEP - 1}.json"
-        if not target.exists() and oldest.exists():
+        if not target.exists() and oldest.exists() and oldest.stem != str(keep):
             # reuse the snapshot that drops out of the window (rename + overwrite): the history stays at
             # HISTORY_KEEP files even where deleting is not allowed (sandboxed shell on a synced folder)
             oldest.rename(target)
         write_atomic(target, text)  # never a half-written snapshot
         for f in d.glob("*.json"):
-            if f.stem.isdigit() and int(f.stem) < num - HISTORY_KEEP:
+            if f.stem.isdigit() and int(f.stem) < num - HISTORY_KEEP and f.stem != str(keep):
                 try:
                     f.unlink()
                 except OSError:
@@ -200,7 +201,7 @@ def _marker_summary(s, fire):
     out = {}
     for k in s["cards"]:
         entries = fire.vof_entries(s, k)
-        whole = [x for x in entries if x[3] is None]
+        whole = [x for x in entries if x[3] is None and x[0] != "Mines"]  # L879: Mines! hit only a failed check (7.18)
         top = min(whole, key=lambda x: x[1]) if whole else None
         top_v = top[1] if top else 99
         # entry x[3] is the side that is hit: a friendly (US) Point Blank VOF hits the enemy, and vice versa
@@ -246,6 +247,9 @@ def underlying_vof(s: GameState) -> dict[str, dict[tuple[str, int], list[str]]]:
     with fire.cached(s):
         for k in s["cards"]:
             whole = [x for x in fire.vof_entries(s, k) if x[3] is None]
+            if any(x[4] is not None and x[0] != "Pinned" for x in whole):
+                # L818 (V83) [6.2.2 p.42]: All Pinned needs every unit firing at the card from outside to be Pinned
+                whole = [x for x in whole if x[0] != "Pinned"]
             if len(whole) < 2:
                 continue
             top = min(whole, key=lambda x: x[1])[:2]
@@ -567,7 +571,11 @@ def save_state(s: GameState, entry: str | None = None, rule: str | None = None) 
     from . import enemy
 
     # Lone Mortar Reaction first: the flip may open fire
-    renamed = enemy.lone_mortar_reaction(s) + fire.reconcile_concentrated(s) + naming.relabel(s)
+    lone = enemy.lone_mortar_reaction(s)
+    # L841 (was L830 for the Lone Mortar only): the Activity level follows the board at every save, so a command that
+    # changes fire or a VOF marker without updating it is never refused by the consistency check (8.1)
+    renamed = lone + fire.reconcile_concentrated(s) + naming.relabel(s)
+    renamed += [x for x in [fire.update_activity(s)] if x]
     if renamed:
         MARKER_NOTES.extend(renamed)
         entry = "; ".join(([entry] if entry else []) + renamed)
@@ -614,7 +622,7 @@ def save_state(s: GameState, entry: str | None = None, rule: str | None = None) 
     text = json.dumps(s, indent=1, ensure_ascii=False)  # serialized once, after the bookkeeping above
     write_atomic(path, text)  # never leave a half-written state file behind
     _remember_disk(path, text, s)
-    save_snapshot(len(s["protocol"]), snapshot_text(s))
+    save_snapshot(len(s["protocol"]), snapshot_text(s), s.get("_ce_start"))
     if h:
         s["_hints"] = h  # series rules: hints (e.g. radio path) are kept for output, not saved
     briefing.briefing(s, errors)  # the consistency check above is not run a second time
@@ -718,6 +726,17 @@ def steps(e: Unit) -> int:
     return e.get("steps", 1)
 
 
+def aircraft_on(s, card_id):
+    """L839 [rules forum]: an aircraft of the player on a card occupies it (Secured card, trigger of a PC marker): the
+    Fixed Wing Gunship of the mission."""
+    return (s.get("gunship") or {}).get("at") == card_id
+
+
+def pc_trigger(s, card_id):
+    """A PC marker is resolved on a card with a unit of the player on it, an aircraft included (L839)."""
+    return bool(units_on(s, card_id, "US")) or aircraft_on(s, card_id)
+
+
 def units_on(s: GameState, card_id: str | None, side: str | None = None) -> list[str]:
     return [n for n, e in s["units"].items() if e["card"] == card_id and (side is None or e["side"] == side)]
 
@@ -798,7 +817,12 @@ def card_id(r: int, c: int) -> str:
 
 def us_front(s: GameState) -> int:
     """Row of the foremost US unit (Staging = row 1)."""
-    rs = [card(s, e["card"])["row"] for e in s["units"].values() if e["side"] == "US" and e.get("card") in s["cards"]]
+    rs = [
+        1 if c.get("staging") else c["row"]  # L870: off-map boxes (Pick-Up Zone, on patrol) are no map rows
+        for e in s["units"].values()
+        if e["side"] == "US" and e.get("card") in s["cards"]
+        for c in [card(s, e["card"])]
+    ]
     return max(rs) if rs else 1
 
 

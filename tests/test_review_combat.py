@@ -294,7 +294,8 @@ def test_cease_fire_on_los_loss_classify_and_apply(board):
     board["cards"]["11"]["external"] = []
     assert fire.classify_los_loss(board, "1/1", e) == ("smoke_lifted", ("31", True))
     fire.cease_fire_on_los_loss(board, prot)
-    assert e["target"] == "31" and "_smoke_target" not in e
+    fire.open_fire(board, prot)
+    assert e["target"] == "11" and "_smoke_target" not in e  # L889: fires on its own card until an order
 
 
 # ---- efficiency: fire map cache

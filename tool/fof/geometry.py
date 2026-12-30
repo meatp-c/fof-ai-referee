@@ -119,6 +119,12 @@ def update_visibility(s):
     s["sight"] = "limited" if l + w >= 2 else "day"
 
 
+def night_sight(s, e):
+    """L803 [RULE 9.3.1 p.70] Passive IR (asset Starlight Scope): the unit fires and Spots to its full range whatever
+    the Light Level; no help against weather, and on an Illuminated card the illumination modifiers apply instead."""
+    return bool(e) and "Starlight Scope" in (e.get("assets") or []) and light_weather(s)[1] < 2
+
+
 def illumination_value(s, card_id):
     """[RULE 9.2 p.70] best (lowest) Illumination modifier on card_id: top value of the marker on card_id,
     bottom value of markers on adjacent cards; not cumulative. None = not illuminated."""
@@ -136,6 +142,21 @@ def is_illuminated(s, card_id):
     """[RULE 9.2.1 p.70] Illuminated only in Limited Visibility; never with Weather Conditions +2 or higher."""
     l, w = light_weather(s)
     return l + w >= 2 and w < 2 and illumination_value(s, card_id) is not None
+
+
+def lit_position(s, row, col):
+    """L827 [RULE 9.2.1 p.70] would a card that is not on the map yet be Illuminated: a marker with a bottom value
+    lies on a card adjacent to that place."""
+    l, w = light_weather(s)
+    return (
+        l + w >= 2
+        and w < 2
+        and any(
+            m.get("bottom") is not None and max(abs(c["row"] - row), abs(c["column"] - col)) == 1
+            for c in s["cards"].values()
+            for m in c.get("illum", [])
+        )
+    )
 
 
 def visibility_on_card(s, card_id):

@@ -1,9 +1,9 @@
-"""L468: after a capture the captors' fire on that card ceases when no target is left (6.3.3)."""
+"""L889 [6.1.1 p.39]: after a capture the captors go on firing on that card until an order (replaces L468)."""
 
 from conftest import unit
 
 
-def test_capture_ends_point_blank_fire(board, monkeypatch):
+def test_fire_goes_on_after_a_capture(board, monkeypatch):
     from fof import combat
 
     s = board
@@ -16,4 +16,4 @@ def test_capture_ends_point_blank_fire(board, monkeypatch):
     monkeypatch.setattr(combat.state, "save_state", lambda *a, **k: None)
     monkeypatch.setattr(combat.briefing, "print_board", lambda *a, **k: None)
     combat.cmd_capture(s, ["PT", "B"])
-    assert s["units"]["A"]["target"] is None
+    assert s["units"]["A"]["target"] == "22"

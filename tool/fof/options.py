@@ -49,6 +49,8 @@ KNOWN_OPTIONS = frozenset(
         "--cover",  # L638: enemy cover tie by R#
         "--away",  # L783: Fall Back without an enemy side, the US card that sets the direction
         "--shooter",  # L789: heli result, the enemy units whose Reaction Fire was drawn by hand
+        "--vof",  # L803: gunship, the cards of its Heavy Weapons VOF markers
+        "--illum",  # L803: gunship, the cards of its air-dropped illumination markers
         "--cover_draw",
         "--cover_max",
         "--unit",
@@ -70,7 +72,6 @@ KNOWN_OPTIONS = frozenset(
         "--vehicles",
         "--elevation",
         "--hq",
-        "--illum",
         "--jeep",
         "--jam",
         "--cost",
@@ -86,6 +87,9 @@ KNOWN_OPTIONS = frozenset(
         "--originator",
         "--platoon",
         "--place",
+        "--again",
+        "--rotated",
+        "--column",
         "--pyro",
         "--fpl",
         "--fpf",
@@ -115,7 +119,6 @@ KNOWN_OPTIONS = frozenset(
         "--lz",
         "--ammo",
         "--ooa-flip",
-        "--vof",
         "--source",
         "--weapon",
         "--choice",
@@ -139,6 +142,8 @@ ENUM_VALUE_OPTIONS = frozenset(
         "--jam",
         "--short",
         "--critical",
+        "--again",
+        "--rotated",
         "--free",
         "--this-turn-only",
         "--line",
@@ -160,6 +165,10 @@ ENUM_VALUE_OPTIONS = frozenset(
 )
 
 
+# L869: a bare flag means yes here; it was read as no without a word
+BARE_YES = frozenset({"--jam", "--short", "--critical", "--free", "--ooa-flip", "--again", "--rotated"})
+
+
 def parse_opts(args: list[str]) -> dict[str, Any]:
     """--key=value pairs. Unknown keys, empty values and repeated keys are refused; a bare --flag is stored as
     True. German option names are mapped to the English ones here, and the values of enumerated options (yes/no, open,
@@ -177,7 +186,9 @@ def parse_opts(args: list[str]) -> dict[str, Any]:
             raise rules.Violation(f"Option {k} has an empty value; nothing booked")
         if k in o:
             raise rules.Violation(f"Option {k} given twice; nothing booked")
-        o[k] = english_value(k, v) if eq else True
+        o[k] = english_value(k, v) if eq else ("yes" if k in BARE_YES else True)
+        if k in BARE_YES and str(o[k]).lower() in ("yes", "no"):
+            o[k] = str(o[k]).lower()
     return o
 
 

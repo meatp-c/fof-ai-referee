@@ -43,6 +43,7 @@ def under_fire(s, e):
         fire.vof_against(s, e["card"], "Enemy", ignore_mines=True) is not None
         or bool(e.get("mine_hit"))
         or bool(e.get("booby_trap"))
+        or bool(e.get("claymore"))
         or bool(e.get("grenade"))
     )
 
@@ -363,14 +364,15 @@ CHART = {
     # [RULE 8.9 p.67] Leader with Rifle Grenade as a G! unit with a target along the card's PDF (table O4)
     "O4_leader": Row(
         "O4 Leader with Rifle Grenade ({rounds} rounds) as G! along the PDF to {rifle_grenade_target} [8.9 p.67]",
-        ("4", "Auto"),
-        ({"1": NA, "2-3": GA, "4": ADV}, {"Auto": GA}),
+        ("Auto", "4"),
+        ({"Auto": GA}, {"1": NA, "2-3": GA, "4": ADV}),
     ),
-    # player aid O4: Assault 1/4 No Action, 2-3/4 Grenade Attack, 4/4 Advance; Overrun Auto Grenade Attack
+    # L828, player aid O4 by the column positions on the printed chart: Assault Auto Grenade Attack; Overrun 1/4 No
+    # Action, 2-3/4 Grenade Attack, 4/4 Advance Straight Ahead (L89 had the two columns the wrong way round)
     "O4": Row(
         "O4 A/G!/H with a valid target along the PDF",
-        ("4", "Auto"),
-        ({"1": NA, "2-3": GCF, "4": ADV}, {"Auto": GCF}),
+        ("Auto", "4"),
+        ({"Auto": GCF}, {"1": NA, "2-3": GCF, "4": ADV}),
     ),
     "O5": Row("O5 all other cases", ("4", "3"), ({"1": NA, "2-3": INF, "4": ADV}, {"1": INF, "2-3": ADV})),
     # campaign rows the series chart does not know (8.8, 8.10, 8.11)
@@ -505,7 +507,11 @@ class _Situation:
 
     @property
     def spotter_cards(self):
-        return self.e.get("card_sequence", 3) + (1 if self._target_marker == self.spotter_target else 0)
+        return (
+            self.e.get("card_sequence", 3)
+            + (1 if self._target_marker == self.spotter_target else 0)
+            + leader_cards(self.s, self.e)  # L888 [RULE 8.9 p.67]
+        )
 
     @property
     def target_marker_note(self):
@@ -528,6 +534,15 @@ class _Situation:
         return state.open_reading(self.s, "U4_as_counts_as_a") if self.e.get("vof_rating") == "A/S" else ""
 
 
+def seen_by_us(s, e):
+    """A US unit on a map card is in LOS of the enemy unit e."""
+    return any(
+        geometry.los(s, e["card"], k, ha=geometry.height_bonus(s, e), hb=geometry.card_height_bonus(s, k, "US"))[0]
+        for k in s["cards"]
+        if state.units_on(s, k, "US") and not state.card(s, k).get("staging")
+    )
+
+
 def _is_sniper_row(c):
     return is_sniper(c.e)
 
@@ -539,7 +554,7 @@ CAMPAIGN_ROWS = (
         "S3",
         lambda c: _is_sniper_row(c) and (geometry.cover_marker(c.s, c.e) or {}).get("type") in SNIPER_FORTIFICATIONS,
     ),
-    ("S1", lambda c: _is_sniper_row(c) and c.e.get("spotted")),
+    ("S1", lambda c: _is_sniper_row(c) and c.e.get("spotted") and seen_by_us(c.s, c.e)),
     ("S2", _is_sniper_row),
     ("SP0", lambda c: c.e.get("spotter") and c.e.get("missions", 0) <= 0),
     ("SP2", lambda c: c.e.get("spotter") and not c.spotter_target),
@@ -578,7 +593,7 @@ LAT_ROWS = (
     ("P12", lambda c: c.unit_type == "Litter Team" and state.card(c.s, c.card_id).get("casualties_enemy")),
     ("P13", lambda c: c.unit_type == "Litter Team" and c.casualty_in_los),
     ("P14", lambda c: c.unit_type == "Litter Team"),
-    ("P15", lambda c: c.unit_type == "Paralyzed Team"),
+    ("P15", lambda c: c.unit_type == "Paralyzed Team" and not c.opp),
     ("none_lat", lambda _c: True),
 )
 
@@ -811,6 +826,13 @@ def _enemy_call_for_fire(s, ctx):
     target = ctx.o.get("--target")
     if not target:
         raise rules.Violation("--target=<card by priority (enemycheck)>")
+    allowed = spotter_targets(s, ctx.n)
+    if target not in allowed:  # L834: the chart names the card, the booking may not pick another
+        raise rules.Violation(
+            f"Call for Fire of {ctx.n}: by the priorities of 8.10 the target is {', '.join(allowed) or 'no card (no US unit in LOS)'}"
+            + (" (tie: R#)" if len(allowed) > 1 else "")
+            + f", not {target} [RULE 8.10 p.68]"
+        )
     marker_card = s.get("enemy_target", {}).get(target_key(ctx.e))
     if ctx.o.get("--short") == "yes":
         # L717 [RULE 7.16.4 p.59 'The "Short" draw takes precedence over any other draw made in that call for fire
@@ -834,7 +856,7 @@ def _enemy_call_for_fire(s, ctx):
         return
     if ctx.o.get("--success") not in ("yes", "no"):
         raise rules.Violation(
-            f"Call for Fire: {ctx.e.get('card_sequence', 3) + (1 if marker_card == target else 0)} cards, Burst symbol; "
+            f"Call for Fire: {ctx.e.get('card_sequence', 3) + (1 if marker_card == target else 0) + leader_cards(s, ctx.e)} cards, Burst symbol; "
             "--success=yes|no, on 'Short' --short=yes [8.10 p.68, 7.16.4 p.59]"
         )
     if ctx.o["--success"] == "yes":
@@ -865,27 +887,47 @@ def _is_no_fire_missions(s, ctx):
     )
 
 
-def advance_to_entry(s, ctx, entry):
+def advance_to_entry(s, ctx, entry, name="the Landing Zone"):
     """Advance on a map without a Staging Area: the Enemy Activity chart sends the unit towards the player's point of
     entry, here the Landing Zone [rules forum: as straight a line as possible, a choice by R#, on the entry card
-    itself the result is drawn again]."""
+    itself the result is drawn again]. L803: towards a perimeter the unit first heads straight for the perimeter
+    cards (along its row or column, diagonally only from beyond a corner), inside it for the centre card."""
+    from . import defense
+
     here = ctx.e["card"]
     if here == entry:
         raise rules.Violation(
-            f"{ctx.n} is on the Landing Zone {entry}: no card ahead, draw the activity result again [8.6.2 p.66]"
+            f"{ctx.n} is on {name} {entry}: no card ahead, draw the activity result again [8.6.2 p.66]"
         )
     ce = state.card(s, entry)
+    box = [state.card(s, k) for k in defense.perimeter_cards(s)]
+    ch = state.card(s, here)
+    if box and not defense.behind_mlr(s, here):
+        tr = min(max(ch["row"], min(b["row"] for b in box)), max(b["row"] for b in box))
+        tc = min(max(ch["column"], min(b["column"] for b in box)), max(b["column"] for b in box))
+        ce = {"row": tr, "column": tc}
 
     def far(k):
         v = state.card(s, k)
         return (v["row"] - ce["row"]) ** 2 + (v["column"] - ce["column"]) ** 2
 
-    steps = [k for k, v in s["cards"].items() if not v.get("staging") and geometry.step_ok(s, here, k)]
+    def free(k):  # L831 [RULE 5.1.2 p.32]: a diagonal step across a PDF is no step, the unit takes the next best card
+        try:
+            commands.diagonal_pdf_check(s, ctx.e, k)
+        except rules.Violation:
+            return False
+        return True
+
+    steps = [k for k, v in s["cards"].items() if not v.get("staging") and geometry.step_ok(s, here, k) and free(k)]
+    if not steps:
+        raise rules.Violation(
+            f"{ctx.n} on {here} has no card to advance to: draw the activity result again [8.6.2 p.66]"
+        )
     best = sorted(k for k in steps if far(k) == min(far(x) for x in steps))
     target = best[0] if len(best) == 1 else ctx.o.get("--target")
     if target not in best:
         raise rules.Violation(
-            f"Advance of {ctx.n} towards the Landing Zone {entry}: {', '.join(best)} are equally direct, draw R# "
+            f"Advance of {ctx.n} towards {name} {entry}: {', '.join(best)} are equally direct, draw R# "
             f"(column {len(best)}) and repeat with --target=<card> [8.6.2 p.66]"
         )
     commands.diagonal_pdf_check(s, ctx.e, target)
@@ -894,7 +936,7 @@ def advance_to_entry(s, ctx, entry):
         ctx.n,
         target,
         ctx.prot,
-        how=f"advances towards the Landing Zone {entry}",
+        how=f"advances towards {name} {entry}",
         rule="Offensive Hierarchy, 8.6.1C",
         pick=ctx.o.get("--cover"),
     )
@@ -903,6 +945,8 @@ def advance_to_entry(s, ctx, entry):
 def _enemy_advance(s, ctx):
     """cmd_feindaktion: 'advance' in a"""
     c = state.card(s, ctx.e["card"])
+    if s.get("perimeter"):
+        return advance_to_entry(s, ctx, s["perimeter"]["center"], "the centre card")
     if s.get("no_staging"):
         from . import helicopter
 
@@ -1069,6 +1113,12 @@ def _enemy_fall_back(s, ctx):
             )
         best = fall_back_candidates(s, ctx.e, positions)  # [RULE 8.6.3 p.66] priorities 2 and 3
         towards = "towards the enemy edge" if positions is None else "away from the US units"
+        if not best and restricted_mover(ctx.e):  # L832: said before a card is asked for
+            raise rules.Violation(
+                f"Fall Back of {ctx.n}: no adjacent card {towards} without VOF (Pinned/Paralyzed/Litter, 4.2.5, E90): "
+                f"no movement possible: draw the activity R# again and book that result (L515, rules forum "
+                f"'Redraw if a move isn't possible') [RULE 4.2.5 p.26, 8.6.1C p.66]"
+            )
         if not target and len(best) == 1:
             target = best[0]  # the priorities leave one card: no choice to make
             ctx.prot.append(f"Fall Back of {ctx.n}: {target} is the only card by the priorities of 8.6.3")
@@ -1085,12 +1135,6 @@ def _enemy_fall_back(s, ctx):
         if not geometry.step_ok(s, ctx.e["card"], target):
             raise rules.Violation(f"{target} not adjacent to {ctx.e['card']}")
         commands.diagonal_pdf_check(s, ctx.e, target)  # [RULE 5.1.2 p.32]
-        if not best and restricted_mover(ctx.e):
-            raise rules.Violation(
-                f"Fall Back of {ctx.n}: no adjacent card {towards} without VOF (Pinned/Paralyzed/Litter, 4.2.5, E90): "
-                f"no movement possible: draw the activity R# again and book that result (L515, rules forum "
-                f"'Redraw if a move isn't possible') [RULE 4.2.5 p.26, 8.6.1C p.66]"
-            )
         if best and target not in best:
             raise rules.Violation(
                 f"Fall Back of {ctx.n}: by 8.6.3 to {', '.join(best)} ({towards}; first out of every US LOS, then highest cover value incl. free markers; tie: R#) [RULE 8.6.3 p.66]"
@@ -1216,6 +1260,13 @@ def _grenade_mode(s, ctx):
             f"'Grenade Attack (or Concentrate Fire)' or one of the two [Enemy Activity Chart]"
         )
     grenade_pb = has_grenade and bool(state.valid_target(s, e["card"], "Enemy"))
+    if grenade_pb and e.get("vof_rating") in (None, "", "None") and not state.fire_team_side(e):
+        # L858 [RULE 7.10.1 p.54]: a Leader throws none
+        if not e.get("rifle_grenades"):
+            raise rules.Violation(
+                f"{ctx.n} has no printed VOF rating, no Grenade Attack: draw the activity R# again and book that "
+                "result [RULE 7.10.1 p.54, 8.6.2 p.66, K79]"
+            )
     g_without_pdf = (
         has_grenade and state.is_campaign(s) and e.get("vof_rating") == "G" and not fire.is_firing(e) and not grenade_pb
     )
@@ -1509,6 +1560,7 @@ def _enemy_shift(s, ctx):
     ctx.e["target"] = target
     ctx.e.pop("concentrated", None)
     ctx.prot.append(f"{ctx.n} shifts its PDF to {target} [Chart, 6.3.3]")
+    fire.clear_fired_over(s, ctx.e, ctx.prot)
 
 
 def _is_shift(s, ctx):
@@ -1614,9 +1666,10 @@ def _enemy_reconstitute(s, ctx):
         x for x in s["units"].values() if x.get("leader") and x["card"] == ctx.e["card"] and state.good_order(x)
     )
     cards, level = comms.enemy_rally_cards(leader)
+    lead = leader_cards(s, ctx.e)  # L888 [8.9]
     if ctx.o.get("--success") not in ("yes", "no"):
         raise rules.Violation(
-            f"Reconstitute Squad: {cards} cards (base 2, experience {level} of the Leader), word 'Rally'; --success=yes|no [4.2.3i p.24, 6.5.2 p.49]"
+            f"Reconstitute Squad: {cards + lead} cards (base 2, experience {level} of the Leader{', Leader +1' if lead else ''}), word 'Rally'; --success=yes|no [4.2.3i p.24, 6.5.2 p.49]"
         )
     if ctx.o["--success"] == "no":
         ctx.prot.append(f"{ctx.n}: Reconstitute failed")
@@ -1690,7 +1743,11 @@ def _enemy_rally(s, ctx):
         ctx.prot.append(f"{ctx.n} stays on its Fire Team side: Out of Ammo, only resupply flips it back [7.18.2, L228]")
     elif state.fire_team_side(ctx.e):
         if ctx.under_vof and ctx.o.get("--success") not in ("yes", "no"):
-            raise rules.Violation("Flip to Front under VOF: 2 cards, word 'Rally'; --success=yes|no [4.2.3f]")
+            cards, level = comms.enemy_rally_cards(ctx.e)
+            lead = leader_cards(s, ctx.e)
+            raise rules.Violation(
+                f"Flip to Front under VOF: {cards + lead} cards (base 2, experience {level}{', Leader +1' if lead else ''}), word 'Rally'; --success=yes|no [4.2.3f]"
+            )
         if not ctx.under_vof or ctx.o["--success"] == "yes":
             ctx.e["status"].remove(rules.FIRE_TEAM_SIDE)
             ctx.prot.append(f"{ctx.n}: back to the front side [4.2.3f]")
@@ -1786,8 +1843,37 @@ def closest_opponent_cards(s, e):
 
 
 def _enemy_infiltrate(s, ctx):
-    """cmd_feindaktion: 'infiltrate' in a"""
+    """cmd_feindaktion: 'infiltrate' in a. L829 [Enemy Activity chart, key of the actions; RULE 5.1.4 p.32, 7.3.1 p.53]:
+    a unit that may not infiltrate at all, or that has no VOF marker on its card or the card it would go to, plays the
+    result as Advance Straight Ahead."""
+    e = ctx.e
+    here_lit = commands.infiltration_marker(s, e["card"], e["card"])
+    never = (
+        "tripod/H VOF"
+        if e.get("tripod") or e.get("vof_rating") == "H"
+        else "mortar"
+        if state.is_mortar(e) and not state.fire_team_side(e)
+        else "Exposed"
+        if rules.EXPOSED in e["status"]
+        else None
+    )
     target = ctx.o.get("--target")
+    steps_all = {st for _k, sts in closest_opponent_cards(s, e) for st in sts}
+    no_marker = not here_lit and not any(
+        commands.infiltration_marker(s, e["card"], k) for k in ([target] if target in steps_all else steps_all)
+    )
+    if never or (no_marker and (target in steps_all or not target)):
+        why = (
+            f"{never} units do not infiltrate"
+            if never
+            else f"no VOF marker on {e['card']} or the card towards the opponent"
+        )
+        ctx.prot.append(
+            f"{ctx.n}: Infiltrate is not possible ({why}), played as Advance Straight Ahead [chart key, 5.1.4]"
+        )
+        if target is not None and never is None:
+            ctx.o.pop("--target")  # that card was the step towards the opponent, the advance finds its own
+        return _enemy_advance(s, ctx)
     if not target:
         cands = closest_opponent_cards(s, ctx.e)
         # L734 [RULE 8.6.2 p.66 'cannot legally perform, redraw']: a closest card without a step card (no
@@ -1808,16 +1894,6 @@ def _enemy_infiltrate(s, ctx):
             f"{target} does not bring {ctx.n} closer to the closest opposing unit; step cards: {', '.join(sorted(steps))} [Chart, L168]"
         )
 
-    def _any_vof(k):  # a VOF marker of either side on the card [5.1.4]
-        return any(fire.vof_against(s, k, side) is not None for side in ("US", "Enemy"))
-
-    vof_here, vof_there = _any_vof(ctx.e["card"]), _any_vof(target)
-    if not (vof_here or vof_there) and ctx.o.get("--success") is None:
-        # [RULE 5.1.4 p.32 'as long as either the origin card or the destination card has a VOF marker'; K40]
-        ctx.o["--success"] = "no"
-        ctx.prot.append(
-            f"{ctx.n}: no VOF on {ctx.e['card']} or {target}, infiltration not possible: normal move, Exposed [5.1.4, K40]"
-        )
     if ctx.o.get("--success") not in ("yes", "no"):
         raise rules.Violation(
             f"Infiltrate: --target=<card towards nearest opponent> --success=yes|no ({enemy_attempt_cards(s, ctx.e)} cards: base 2, experience {comms.experience(ctx.e)}{', Leader +1' if leader_cards(s, ctx.e) else ''}, Infiltrate symbol); failure = normal move with Exposed [8.6, 5.1.4, 8.9]"
@@ -1897,6 +1973,12 @@ def cmd_enemy_action(s, args):
     a = action.lower()
     if event_rally:
         s["rally_open"].remove(n)
+    elif e.get("check_open") is False and "check_open" in e and options.parse_opts(args[2:]).get("--again") != "yes":
+        # L866 [RULE 8.6.2 p.66]
+        raise rules.Violation(
+            f"{n} has already made its Activity Check this turn (or acted by an event); --again=yes for a correction "
+            "[RULE 8.6.2 p.66, 3.4.1 p.16]"
+        )
     # 'move' alone also matched 'Move into or Seek Cover', which an immobile AT gun may do
     if e.get("immobile") and any(w in a for w in ("fall back", "move towards", "infiltrate", "advance")):
         raise rules.Violation(f"{n} is an immobile AT gun: draw the result again [RULE 8.12 p.68]")
@@ -1906,6 +1988,7 @@ def cmd_enemy_action(s, args):
         raise rules.Violation(
             f"{n} has no VOF to shift: draw the activity R# again and book that result [RULE 8.6.2 p.66, K79]"
         )
+    flipped_before = bool(e.get("ooa_flip"))
     ctx = EnemyActionCtx(a=a, action=action, e=e, n=n, o=o, prot=prot, under_vof=under_vof, origin_card=origin_card)
     for test, handler in ENEMY_ACTION_HANDLERS:
         if test(s, ctx):
@@ -1919,14 +2002,16 @@ def cmd_enemy_action(s, args):
         if state.is_campaign(s) and e2["card"] != origin_card:
             # the mine check of the new card is requested by move_enemy
             ooa_team = bool(e2.get("ooa_fallback")) and state.fire_team_side(e2)
-            if (is_sniper(e2) or ooa_team) and not any(
-                geometry.los(
-                    s, e2["card"], k, ha=geometry.height_bonus(s, e2), hb=geometry.card_height_bonus(s, k, "US")
-                )[0]
-                for k in s["cards"]
-                if state.units_on(s, k, "US") and not state.card(s, k).get("staging")
-            ):
-                if ooa_team:
+            if (is_sniper(e2) or ooa_team) and not seen_by_us(s, e2):
+                others = [m for m in state.units_on(s, e2["card"], "Enemy") if m != n and s["units"][m].get("spotted")]
+                if others:
+                    # L840 [RULE 8.5 p.65]: a card never holds Spotted and Unspotted enemies; next to a Spotted unit
+                    # the team is Spotted at once and stays in play
+                    prot.append(
+                        f"{n}{' (Out of Ammo)' if ooa_team else ''} fell back out of LOS, but {', '.join(others)} on {e2['card']} "
+                        f"{'is' if len(others) == 1 else 'are'} Spotted: it stays Spotted{' and in play' if ooa_team else ''} [8.5 p.65, 8.11.1]"
+                    )
+                elif ooa_team:
                     # [Errata May 2025 no.2 to 8.11] 'Mark Out of Ammo fire teams ... Unspotted if they Fall Back out
                     # of LOS'; the team is then removed in the Clean Up Phase (8.11.1)
                     e2["spotted"] = False
@@ -1935,9 +2020,12 @@ def cmd_enemy_action(s, args):
                         "leaves play in the Clean Up Phase [8.11.1 p.68, Errata 2]"
                     )
                 else:
-                    for m in state.units_on(s, e2["card"], "Enemy"):
-                        s["units"][m]["spotted"] = False
+                    e2["spotted"] = False
                     prot.append(f"{n} out of LOS of all US units: Unspotted again [8.8 p.67]")
+        if e2.get("ooa_flip") and not flipped_before:
+            # L810 [RULE 6.1.1 p.39, 7.18.2 p.61]: the last shot turned the team to its Fire Team side; with small arms
+            # it opens fire at once, like a team of the player (L693)
+            fire.open_fire(s, prot, only=[n])
     activity_note = fire.update_activity(s)
     if activity_note:
         prot.append(activity_note)
@@ -1952,7 +2040,9 @@ def remove_enemy(s, n, prot, reason="", pc=False, moved=False):
     e = s["units"][n]
     card_id = e["card"]
     if pc and not state.card(s, card_id).get("pc"):
-        state.card(s, card_id)["pc"] = e.get("pc_origin", "A")
+        state.card(s, card_id)["pc"] = e.get("pc_origin") or "A"
+        if not e.get("pc_origin"):  # L867 [RULE 8.6.1E p.66]
+            prot.append(f"{n} came by an event, no PC letter noted: draw R# 1-3 for A, B, C and correct the marker")
         prot.append(f"Place PC marker {state.card(s, card_id)['pc']} on {card_id} [8.6.1]")
     pk = s.get("packages", {}).get(str(e.get("package")))
     if pk:
@@ -1965,10 +2055,7 @@ def remove_enemy(s, n, prot, reason="", pc=False, moved=False):
         for m, f in s["units"].items():
             if f["side"] != "Enemy" and f.get("card") == card_id and f.get("target") == card_id:
                 if not state.valid_target(s, card_id, f["side"]):
-                    fire.cease_fire(f)
-                    prot.append(
-                        f"{m}: last Point Blank target left {card_id}, cannot follow: Cease Fire, opens fire anew per 6.1.1 [6.3.4, 6.3.3]"
-                    )
+                    prot.append(fire.fires_on(s, m, card_id))
         fire.open_fire(s, prot)
 
 
@@ -1979,15 +2066,9 @@ def target_key(e):
 
 
 def remove_spotter(s, n, prot, reason):
-    """A Spotter leaves the map by an event; its Target marker goes with the last Spotter of its kind (7.16.5,
-    8.10). A fire mission already called stays."""
-    key = target_key(s["units"][n])
+    """A Spotter leaves the map by an event. Its Target marker belongs to the firing agency and stays for a new Spotter
+    of the same kind (K50, L868); a fire mission already called stays."""
     remove_enemy(s, n, prot, reason=reason)
-    if key in s.get("enemy_target", {}) and not any(
-        e["side"] == "Enemy" and e.get("spotter") and target_key(e) == key for e in s["units"].values()
-    ):
-        card_id = s["enemy_target"].pop(key)
-        prot.append(f"Remove the enemy Target marker ({key}) from {card_id}")
 
 
 def ammo_lost(e, name, prot):
@@ -2053,8 +2134,9 @@ def cmd_sniper(s, args):
     briefing.print_board(prot, s)
 
 
-def spotter_target(s, n):
-    """[RULE 8.10 p.68] Priority: Target Marker card, vehicle, most steps, nearest card, random."""
+def spotter_targets(s, n):
+    """[RULE 8.10 p.68] Priority: Target Marker card, vehicle, most steps, nearest card, random. The cards left by the
+    priorities: more than one is a tie for R#."""
     e = s["units"][n]
     candidate = [
         k
@@ -2069,18 +2151,25 @@ def spotter_target(s, n):
         )
     ]
     if not candidate:
-        return None
+        return []
     marker_card = s.get("enemy_target", {}).get(target_key(e))
     if marker_card in candidate:
-        return marker_card
+        return [marker_card]
+    vehicles_on = [k for k in candidate if any(s["units"][m].get("vehicle") for m in state.units_on(s, k, "US"))]
+    if vehicles_on:
+        return vehicles_on  # L857: priority 2, random if several
     st = {k: sum(state.steps(s["units"][m]) for m in state.units_on(s, k, "US")) for k in candidate}
     best = max(st.values())
     candidate = [k for k in candidate if st[k] == best]
     d = min(geometry.distance(s, e["card"], k) for k in candidate)
-    candidate = [k for k in candidate if geometry.distance(s, e["card"], k) == d]
+    return [k for k in candidate if geometry.distance(s, e["card"], k) == d]
+
+
+def spotter_target(s, n):
+    candidate = spotter_targets(s, n)
     if len(candidate) > 1:
         s.setdefault("_hints", []).append(f"Spotter targets tied: {', '.join(candidate)}; choose by R# [8.10]")
-    return candidate[0]
+    return candidate[0] if candidate else None
 
 
 def fire_candidates_g(s, n):

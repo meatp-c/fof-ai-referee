@@ -182,11 +182,34 @@ def check_patrol_setup(s, n, e, k, o):
         raise rules.Violation(f"The patrol sets up on row {plan['start_row']} [2.6.1, {plan['source']}]")
 
 
+def spec_card(spec, k, c):
+    """L803: a setup rule names its cards by 'rows' or, for a perimeter position, by a list 'cards'."""
+    if c.get("outside") or c.get("staging"):
+        return False
+    return k in spec["cards"] if spec.get("cards") else c["row"] in spec.get("rows", [1])
+
+
+def spec_where(spec):
+    return (
+        f"on {', '.join(spec['cards'])}"
+        if spec.get("cards")
+        else f"on rows {', '.join(map(str, spec.get('rows', [1])))}"
+    )
+
+
 def check_field_setup(s, n, e, k, o):
     """[Normandy M4 p.28]: "Place 2 Foxholes per card in Row 1 ... any one card in Row 2; some units from one
     platoon of your choice may be placed on this card. All other units start on Row 1." """
     af = s["setup_field"]
     card = state.card(s, k)
+    if card.get("detachment"):  # L803: units the mission sets aside (e.g. squads away on patrol) wait off the map
+        spec = card["detachment"]
+        there = [m for m, x in s["units"].items() if x.get("card") == k and m != n]
+        if e["type"] != spec.get("type", "Squad") or len(there) >= spec["count"]:
+            raise rules.Violation(
+                f"{k} takes {spec['count']} units of type {spec.get('type', 'Squad')}; there already: {', '.join(there) or 'none'} [{spec['rule']}]"
+            )
+        return
     if k == af.get("extra_card"):
         if not e.get("platoon"):
             raise rules.Violation(
@@ -199,9 +222,9 @@ def check_field_setup(s, n, e, k, o):
             raise rules.Violation(
                 f"Units of platoon {', '.join(sorted(str(p) for p in platoons))} already stand on {k}; one platoon only [{af.get('rule', 'Normandy M4 p.28')}]"
             )
-    elif card.get("row") not in af.get("rows", [1]) and not (card.get("staging") and af.get("staging")):
+    elif not spec_card(af, k, card) and not (card.get("staging") and af.get("staging")):
         raise rules.Violation(
-            f"Setup only on row {', '.join(str(r) for r in af.get('rows', [1]))}"
+            f"Setup only {spec_where(af)}"
             + (f" or on {af['extra_card']} (units of one platoon)" if af.get("extra_card") else "")
             + f" [{af.get('rule', 'Normandy M4 p.28')}]"
         )
@@ -491,10 +514,10 @@ def cmd_visibility(s, args):
     txt = f"Visibility: light {l:+d}, weather {w:+d}, total {l + w:+d}" + (
         ": Limited Visibility, 4 Commands per impulse, saving G2/L4/V6, LOS Close Range [9.1]" if l + w >= 2 else ""
     )
-    fire.open_fire(s, [])
-    state.save_state(s, txt, "9.0 p.69")
-    print(txt)
-    print(briefing.check_stamp(s))
+    prot = [txt]
+    fire.sight_changed(s, prot)
+    state.save_state(s, "; ".join(prot), "9.0 p.69")
+    briefing.print_board(prot, s)
 
 
 def cmd_illum(s, args):
@@ -525,10 +548,10 @@ def cmd_illum(s, args):
         )
         if geometry.light_weather(s)[1] >= 2:
             txt += "; weather +2 or more: cards do not count as illuminated (9.2.1)"
-    fire.open_fire(s, [])
-    state.save_state(s, txt, "9.2 p.70")
-    print(txt)
-    print(briefing.check_stamp(s))
+    prot = [txt]
+    fire.sight_changed(s, prot)
+    state.save_state(s, "; ".join(prot), "9.2 p.70")
+    briefing.print_board(prot, s)
 
 
 def parse_edges(txt):
@@ -714,7 +737,9 @@ def cmd_terrain(s, args):
         )
         + ")"
     ]
-    state.save_state(s, "Terrain: " + prot[0], "2.2.1 p.9")
+    if not state.in_setup(s):
+        fire.sight_changed(s, prot)
+    state.save_state(s, "Terrain: " + "; ".join(prot), "2.2.1 p.9")
     briefing.print_board(prot, s)
 
 
@@ -901,8 +926,8 @@ def objective_foxholes(s, objectives, args, prot):
     def foxholes(cards):
         return sum(1 for x in cards for cv in x.get("cover", []) if cv["type"] == "Foxholes")
 
-    if c["row"] not in spec["rows"] or c.get("outside"):
-        raise rules.Violation(f"Foxholes only on rows {', '.join(map(str, spec['rows']))} [{spec['rule']}]")
+    if not spec_card(spec, card_id, c):
+        raise rules.Violation(f"Foxholes only {spec_where(spec)} [{spec['rule']}]")
     if spec.get("occupied"):  # L749: one Foxholes marker on each US-occupied card, set the units up first
         if not state.units_on(s, card_id, "US"):
             raise rules.Violation(f"Foxholes only on US-occupied cards; {card_id} holds no unit yet [{spec['rule']}]")
@@ -915,14 +940,12 @@ def objective_foxholes(s, objectives, args, prot):
         raise rules.Violation(
             f"At most {spec['per_card']} Foxholes per card; {card_id} has {foxholes([c])} [{spec['rule']}]"
         )
-    total = foxholes(x for x in s["cards"].values() if x["row"] in spec["rows"])
-    if total + k > spec["total"]:
-        raise rules.Violation(
-            f"{spec['total']} Foxholes in all; {total} already on rows {spec['rows']} [{spec['rule']}]"
-        )
+    total = foxholes(x for kk, x in s["cards"].items() if spec_card(spec, kk, x))
+    if spec.get("total") is not None and total + k > spec["total"]:
+        raise rules.Violation(f"{spec['total']} Foxholes in all; {total} already {spec_where(spec)} [{spec['rule']}]")
     for _ in range(k):
         prot.append(f"Foxholes marker {commands.new_cover_marker(s, card_id, 'Foxholes', 1)} (+1) on {card_id}")
-    prot.append(f"Foxholes on rows {spec['rows']}: {total + k} of {spec['total']}")
+    prot.append(f"Foxholes {spec_where(spec)}: {total + k}" + (f" of {spec['total']}" if spec.get("total") else ""))
 
 
 def objective_bunker(s, objectives, args, prot):
@@ -937,11 +960,14 @@ def objective_bunker(s, objectives, args, prot):
     card_id, toward = args[1], args[2]
     c = state.card(s, card_id)
     state.card(s, toward)
-    if c["row"] not in spec["rows"] or c.get("outside") or c.get("staging"):
-        raise rules.Violation(f"Bunker only on rows {', '.join(map(str, spec['rows']))} [{spec['rule']}]")
+    if not spec_card(spec, card_id, c):
+        raise rules.Violation(f"Bunker only {spec_where(spec)} [{spec['rule']}]")
     placed = [k for k, x in s["cards"].items() for cv in x.get("cover", []) if cv.get("setup_bunker")]
     if len(placed) >= spec.get("total", 1):
         raise rules.Violation(f"Bunker already placed on {', '.join(placed)} [{spec['rule']}]")
+    for lim in spec.get("limits", []):  # L803: e.g. two Bunkers on the perimeter cards and one on the centre card
+        if card_id in lim["cards"] and sum(1 for k in placed if k in lim["cards"]) >= lim["total"]:
+            raise rules.Violation(f"At most {lim['total']} Bunker on {', '.join(lim['cards'])} [{spec['rule']}]")
     d = geometry.direction(s, card_id, toward)
     if d == (0, 0):
         raise rules.Violation(f"{usage}: the arrow points to another card [5.3.2 p.37]")
@@ -954,7 +980,26 @@ def objective_bunker(s, objectives, args, prot):
     )
 
 
+def objective_claymore(s, objectives, args, prot):
+    """objective claymore <card>: a Claymore of a Defensive Mission before turn 1 (claymore_setup: total, cards,
+    value, rule) [RULE 7.9.2 p.54]."""
+    spec = s.get("claymore_setup")
+    if not spec:
+        raise rules.Violation("This mission places no Claymores")
+    rules.need(args, 2, "objective claymore <card>")
+    card_id = args[1]
+    c = state.card(s, card_id)
+    if spec.get("cards") and card_id not in spec["cards"]:
+        raise rules.Violation(f"Claymores only on {', '.join(spec['cards'])} [{spec['rule']}]")
+    placed = sum(x.get("claymore", 0) for x in s["cards"].values())
+    if placed >= spec["total"]:
+        raise rules.Violation(f"All {spec['total']} Claymores are placed [{spec['rule']}]")
+    c["claymore"] = c.get("claymore", 0) + 1
+    prot.append(f"Claymore marker on {card_id} ({placed + 1} of {spec['total']}) [7.9.2 p.54, {spec['rule']}]")
+
+
 OBJECTIVE_KINDS = {
+    "claymore": objective_claymore,
     "fpf": objective_fpf,
     "foxholes": objective_foxholes,
     "bunker": objective_bunker,
@@ -995,6 +1040,8 @@ def objective_card(s, objectives, kind, card_id, prot):
                 f"Attack Position must be adjacent to the {names}; place the Objectives first [{src}]"
             )
     elif kind == "ccp":
+        if s.get("medevac") and not c.get("helicopter"):  # L823: the MEDEVAC LZ needs a card helicopters can land on
+            raise rules.Violation(f"MEDEVAC LZ only on a card with a helicopter icon, {card_id} has none [11.1.3 p.78]")
         s["ccp"] = card_id
     elif kind == "cop":
         if c["row"] != 2 or not s.get("patrol_mission"):
@@ -1008,7 +1055,8 @@ def objective_card(s, objectives, kind, card_id, prot):
             prot.append(f"Foxholes marker {commands.new_cover_marker(s, card_id, 'Foxholes', 1)} (+1) on {card_id}")
     if kind != "ccp":
         objectives[kind] = card_id
-    prot.append(f"{OBJECTIVE_NAMES[kind]} on {card_id}")
+    name = "MEDEVAC LZ" if kind == "ccp" and s.get("medevac") else OBJECTIVE_NAMES[kind]
+    prot.append(f"{name} on {card_id}")
 
 
 VALUE_FIELDS = ("vof_rating", "range", "ft_vof", "ft_range", "experience", "steps", "lat_vof")
@@ -1215,6 +1263,8 @@ def setup_assets(s, n, e, o, prot):
             raise rules.Violation(
                 f"Asset {type_} not (or no longer) in the pool: {', '.join(f'{k} {v}' for k, v in pool.items() if v)} [Normandy p.13]"
             )
+        if type_ == "Starlight Scope" and e["type"] != "Squad":
+            raise rules.Violation(f"Starlight Scopes go to squads only; {n} is a {e['type']} [9.3, rules forum]")
         if type_ == "Rifle Grenade":
             if e["type"] != "Squad" and not state.is_lat(e):
                 s.setdefault("_hints", []).append("Rifle Grenade: intended for Rifle Squads (Unit Guide p.11)")
@@ -1357,8 +1407,8 @@ def campaign_setup_notes(s):
     if spec:
         n = sum(
             1
-            for c in s["cards"].values()
-            if c["row"] in spec["rows"]
+            for kk, c in s["cards"].items()
+            if spec_card(spec, kk, c)
             for x in c.get("cover", [])
             if x["type"] == "Foxholes"
         )
@@ -1366,21 +1416,29 @@ def campaign_setup_notes(s):
             bare = sorted(
                 k
                 for k, c in s["cards"].items()
-                if c["row"] in spec["rows"]
-                and not c.get("staging")
+                if spec_card(spec, k, c)
                 and state.units_on(s, k, "US")
                 and not any(x["type"] == "Foxholes" for x in c.get("cover", []))
             )
             if bare:
                 h.append(f"Foxholes missing on {', '.join(bare)}: objective foxholes <card> 1 [{spec['rule']}]")
-        elif n < spec["total"]:
+        elif spec.get("total") is not None and n < spec["total"]:
             h.append(
-                f"Foxholes {n} of {spec['total']} on rows {spec['rows']}: objective foxholes <card> <n> [{spec['rule']}]"
+                f"Foxholes {n} of {spec['total']} {spec_where(spec)}: objective foxholes <card> <n> [{spec['rule']}]"
             )
-    if s.get("bunker_setup") and not any(
-        cv.get("setup_bunker") for c in s["cards"].values() for cv in c.get("cover", [])
-    ):
+    if s.get("bunker_setup") and sum(
+        1 for c in s["cards"].values() for cv in c.get("cover", []) if cv.get("setup_bunker")
+    ) < s["bunker_setup"].get("total", 1):
         h.append(f"Bunker: objective bunker <card> <card the arrow points to> [{s['bunker_setup']['rule']}]")
+    for k, c in s["cards"].items():
+        spec = c.get("detachment")
+        if spec and len(state.units_on(s, k, "US")) < spec["count"]:
+            h.append(
+                f"Set {spec['count']} units of type {spec.get('type', 'Squad')} aside: setup <unit> {k} [{spec['rule']}]"
+            )
+    cs = s.get("claymore_setup")
+    if cs and sum(c.get("claymore", 0) for c in s["cards"].values()) < cs["total"]:
+        h.append(f"Claymores: objective claymore <card>, {cs['total']} in all [{cs['rule']}]")
     if "ccp" in s.get("objectives", {}) and not (
         s.get("ccp") or s["objectives"].get("ccp")
     ):  # objective ccp writes s["ccp"]
@@ -1410,6 +1468,8 @@ def _patrol_setup_errors(s):
 
 def _start_cards(s):
     """Where units set up: the rows of a field setup (defensive missions), else the Staging Area cards."""
+    if (s.get("setup_field") or {}).get("cards"):
+        return "one of " + ", ".join(s["setup_field"]["cards"])
     if s.get("setup_field"):
         return (
             "card in row "

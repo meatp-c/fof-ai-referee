@@ -11,6 +11,10 @@ def pick_up(s, recipient, name, what, prot):
     if what.lower() == "casualty":
         if not c.get("casualties"):
             raise rules.Violation(f"There is no friendly Casualty on {recipient['card']} [RULE 5.1.6 p.33]")
+        if recipient.get("carries_ammo"):  # L848 [RULE 5.1.6A p.33]: casualties or one type of ammunition
+            raise rules.Violation(
+                f"{name} carries ammunition; Casualties or one ammo type, not both [RULE 5.1.6A p.33]"
+            )
         c["casualties"] -= 1
         recipient["carries_casualties"] = recipient.get("carries_casualties", 0) + 1
         prot.append(

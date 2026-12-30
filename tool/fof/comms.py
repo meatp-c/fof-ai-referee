@@ -264,8 +264,9 @@ def experience(e: state.Unit) -> str:
 
 
 def enemy_rally_cards(e: state.Unit) -> tuple[int, str | None]:
-    """[RULE 6.5.1 p.48] Rally under VOF: 2 cards, modified by the experience of the commander; for the enemy the unit itself (L fix 08.10.2026)."""
-    level = e.get("experience")
+    """[RULE 6.5.1 p.48] Rally under VOF: 2 cards, modified by the experience of the commander; for the enemy the unit itself (L fix 08.10.2026).
+    L814: a unit on its Fire Team side is Green."""
+    level = experience(e)
     return max(1, 2 + {"Green": -1, "Veteran": 1}.get(level or "", 0)), level
 
 

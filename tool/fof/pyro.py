@@ -7,6 +7,8 @@ from . import commands, defense, fire, geometry, options, rules, state
 
 def execute_pyro(s, recipient, name, o, prot):
     """[RULE 4.2.1c p.22, 4.4 p.30] Fire a pyrotechnic asset: Hand Held Illumination, HC/WP smoke or a signal (split into the parts below)."""
+    if o.get("--asset") == "Strobe":
+        return _strobe(s, recipient, name, prot)
     type_, target_card = pyro_target(s, recipient, name, o)
     recipient["assets"].remove(type_)
     if type_ == "Handheld Illumination":
@@ -15,6 +17,21 @@ def execute_pyro(s, recipient, name, o, prot):
         _pyro_smoke(s, type_, target_card, o, prot)
     else:
         _pyro_signal(s, type_, target_card, name, o, prot)
+
+
+def _strobe(s, recipient, name, prot):
+    """L803 [Vietnam CSR 10 p.15]: in a night mission every HQ and FO carries a strobe light. One Command marks its
+    own card for an Air Strike it calls itself with a second Command; the mark goes in the Clean Up."""
+    if not s.get("strobe_lights") or (s.get("light") or 0) < 2:
+        raise rules.Violation("Strobe lights mark for Air Strikes in night missions only [campaign special rule]")
+    if recipient["type"] not in ("HQ", "FO") or not state.good_order(recipient):
+        raise rules.Violation(f"{name}: strobe lights are carried by HQs and FOs in Good Order [campaign special rule]")
+    state.card(s, recipient["card"]).setdefault("pyro", []).append("Strobe")
+    s.setdefault("strobe_marks", {})[name] = recipient["card"]
+    prot.append(
+        f"{name} marks its own card {recipient['card']} with a strobe light (any colored smoke marker as the sign); "
+        "its Air Strike needs a second Command; removed in the Clean Up [campaign special rule, 7.16.2 G]"
+    )
 
 
 def pyro_target(s, recipient, name, o):
@@ -27,7 +44,10 @@ def pyro_target(s, recipient, name, o):
         )
     if not (
         state.good_order(recipient)
-        or (recipient["type"] in ("Assault Team", "Fire Team") and not state.pinned(recipient))
+        or (
+            (recipient["type"] in ("Assault Team", "Fire Team") or state.fire_team_side(recipient))
+            and not state.pinned(recipient)
+        )  # L872 (K48): a unit on its Fire Team side acts like a Fire Team
     ):
         raise rules.Violation("Recipient: Good Order unit or unpinned Assault/Fire Team [4.2.1c p.22]")
     target_card = o.get("--target", recipient["card"])
@@ -126,13 +146,13 @@ def _pyro_signal(s, type_, target_card, name, o, prot):
     follow_signal(s, code, targets_of, o, prot)
 
 
-def signal_recipients(s, type_, target_card, name):
+def signal_recipients(s, type_, target_card, name, ceasefire=False):
     """[RULE 4.4.1 p.30] The US units that see the signal: colored flares everywhere, colored smoke only with normal LOS
     to the card; HQs of higher rank than the firing unit ignore it (unless option U21)."""
     consequences = []
     for n, e in s["units"].items():
-        if e["side"] != "US":
-            continue
+        if e["side"] != "US" or (e.get("vehicle") and not ceasefire):
+            continue  # L861 [RULE 10.1.2 p.71]: besides Cease Fire, vehicles react to no signal
         if type_ in rules.PYRO_COLOR and not (e["card"] == target_card or geometry.los(s, e["card"], target_card)[0]):
             continue
         if (
@@ -183,6 +203,9 @@ def follow_signal(s, code, targets_of, o, prot):
         action_id = "4.2.2c" if code.startswith("Inf") else "4.2.2a"
         try:
             commands.check_move(s, e, n, zk2, action_id)
+            on_card = sum(state.steps(s["units"][m]) for m in state.units_on(s, zk2, "US"))
+            if not state.card(s, zk2).get("staging") and on_card + state.steps(e) > 16:
+                raise rules.Violation(f"stacking, {zk2} would have {on_card + state.steps(e)} US steps [5.1.5 p.32]")
         except rules.Violation as v:
             prot.append(f"{n} cannot follow the signal: {v}")
             continue

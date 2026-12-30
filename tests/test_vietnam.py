@@ -381,6 +381,23 @@ def test_81mm_section_breaks_into_two_mortar_teams_after_a_generic_team(board):
     assert "81mm Sec" not in s["units"] and s["units"]["2/81mm TM"]["ammo"]["points"] == 3
 
 
+def test_l806_last_step_of_the_81mm_section_takes_the_lowest_free_team_counter(board):
+    from fof import combat
+
+    s = board
+    s["campaign"] = {}
+    team = {"type": "Weapons Team", "vof_rating": "G!", "range": "C-V", "mortar": True, "fire_team_side": True}
+    s["reserve_units"] = {"1/81mm TM": dict(team), "2/81mm TM": dict(team)}
+    s["units"] = {
+        "81mm Sec": unit(
+            "11", vof="H", rng="C-V", type="Weapons Team", breakdown="mtr_sec_vn", ammo={"type": "MTR", "points": 3}
+        )
+    }
+    s["units"]["81mm Sec"]["steps"] = 1  # the other two steps became a Casualty and a Paralyzed Team
+    assert combat.breakdown_step(s, "81mm Sec", None, [])
+    assert "1/81mm TM" in s["units"] and "2/81mm TM" not in s["units"]
+
+
 # ---- MEDEVAC LZ (5.1.7) and the Vietnam casualty points (p.13)
 def test_captured_casualties_score_their_own_line_and_uncaptured_ones_theirs(board):
     from fof import campaign

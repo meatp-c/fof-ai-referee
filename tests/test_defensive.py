@@ -187,14 +187,25 @@ def test_phone_lines_go_on_the_map_behind_the_mlr_before_the_mission(defend, mon
         comms.cmd_line(defend, ["lay", "13"])
 
 
-def test_l639_no_map_extension_beyond_one_card_at_limited_visibility():
-    """L639: the extension check of 8.4.5 skips a missing card at distance 2+ while visibility is limited."""
-    import inspect
+def test_l639_no_map_extension_beyond_one_card_at_limited_visibility(board):
+    """L639: the extension check of 8.4.5 skips a missing card at distance 2+ while visibility is limited; L827:
+    unless illumination lets the trigger card or the new card be seen [9.2.1]."""
+    from conftest import unit
 
     from fof import contact
 
-    src = inspect.getsource(contact._scan_direction)  # the walk moved there with L680
-    assert 'd > 1 and s.get("sight") == "limited"' in src
+    s = board
+    s.update(sight="limited", light=2, weather=0)
+    s["units"].clear()
+    top = max(c["row"] for c in s["cards"].values())
+    trig = f"{top - 1}2"
+    s["units"]["US1"] = unit(trig)
+    mg = {"unit": "MG", "type": "Weapons Team", "vof_rating": "A", "range": "V", "place": "max", "type_name": "MG"}
+    assert contact._scan_direction(s, mg, trig, "Front", 3, {"place_vof": True})[1] is None
+    s["cards"][trig]["illum"] = [{"top": -3, "bottom": -1}]
+    assert contact._scan_direction(s, mg, trig, "Front", 3, {"place_vof": True})[1] == (top + 1, 2)
+    patrol = dict(mg, place="max_los")  # without PDF: the new card itself would have to be lit, two cards out it is not
+    assert contact._scan_direction(s, patrol, trig, "Front", 3, {"place_vof": False})[1] is None
 
 
 def test_l640_staging_is_behind_the_mlr_and_no_call_for_fire_from_it():

@@ -314,13 +314,13 @@ def _spotter(card_id, type_name, **kw):
     return unit(card_id, side="Enemy", vof=None, type="Spotter", type_name=type_name, steps=1, spotter=True, **kw)
 
 
-def test_counter_battery_removes_artillery_spotters_and_their_marker(board):
+def test_counter_battery_removes_artillery_spotters_the_marker_stays(board):
     s = campaign_board(board)
     s["units"]["A"] = _spotter("31", "Arty Spotter")
     s["units"]["M"] = _spotter("32", "Mortar Spotter")
     s["enemy_target"] = {"Arty Spotter": "11", "Mortar Spotter": "12"}
     _friendly(s, {"id": "counter_battery", "text": "Counter Battery Fire"})
-    assert "A" not in s["units"] and "M" in s["units"] and s["enemy_target"] == {"Mortar Spotter": "12"}
+    assert "A" not in s["units"] and "M" in s["units"] and len(s["enemy_target"]) == 2  # L868, K50
 
 
 # ---- L712
@@ -403,7 +403,7 @@ def test_enemy_comm_failure_and_ammo_resupply(board):
     s["units"]["M"] = _spotter("32", "Mortar Spotter")
     s["enemy_target"] = {"Mortar Spotter": "12"}
     _enemy(s, {"id": "comm_failure", "text": "Comm Failure"})
-    assert "M" not in s["units"] and s["enemy_target"] == {}
+    assert "M" not in s["units"] and s["enemy_target"] == {"Mortar Spotter": "12"}  # L868, K50
     ammo = {"type": "MG", "points": 0, "start": 6}
     s["units"]["H"] = unit(
         "31", side="Enemy", vof="A", type="Weapons Team", type_name="HMG", steps=1, tripod=True, ammo=ammo

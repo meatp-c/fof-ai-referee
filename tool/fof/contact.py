@@ -123,7 +123,7 @@ def cmd_pc(s, args):
 def pc_overview(s):
     """pc: the PC markers on cards with friendly units, by letter."""
     open_ = sorted(
-        (k for k, c in s["cards"].items() if c.get("pc") and state.units_on(s, k, "US")),
+        (k for k, c in s["cards"].items() if c.get("pc") and state.pc_trigger(s, k)),
         key=lambda k: (str(s["cards"][k]["pc"]), k),
     )  # by PC letter like the 3.7.2 list
     print(
@@ -197,7 +197,7 @@ def pc_options(s, card_id):
 
         # L719: the listing follows the contact itself: edge-row rule first, then the trigger card as a place
         edge = c["row"] in s.get("edge_rows", [])
-        blocked = trigger_card_blocked(s, card_id)
+        blocked = trigger_card_blocked(s, card_id, pk)
         all_units = edge_row_units(package_units(pk), edge)
         options_ = [edge_row_units(opt, edge) for opt in (pk.get("choice") or {}).values()]
         if blocked:
@@ -281,7 +281,7 @@ def pc_draw_info(s, card_id):
     c = state.card(s, card_id)
     if not c.get("pc"):
         raise rules.Violation(f"{card_id} has no PC marker")
-    if not state.units_on(s, card_id, "US"):
+    if not state.pc_trigger(s, card_id):
         raise rules.Violation(
             f"{card_id}: a PC marker is only resolved with a friendly unit on the card [RULE 8.2.4 p.62]"
         )
@@ -294,7 +294,7 @@ def pc_draw_info(s, card_id):
         raise rules.Violation(
             "First reveal the PC markers showing '?' on cards with friendly units: fof.py pc reveal <card> <A|B|C> [RULE 8.2.4 p.62, E39]"
         )
-    higher = [k for k, cc in s["cards"].items() if cc.get("pc") and state.units_on(s, k, "US") and cc["pc"] < c["pc"]]
+    higher = [k for k, cc in s["cards"].items() if cc.get("pc") and state.pc_trigger(s, k) and cc["pc"] < c["pc"]]
     if higher:
         raise rules.Violation(f"First resolve the higher letters: {', '.join(higher)} [RULE 8.2.4 p.62]")
     n = rules.PC_DRAWS[c["pc"]][s["activity"] or "No Contact"]
@@ -370,7 +370,7 @@ def pc_contact(s, args):
     pk = s.get("packages", {}).get(package)
     if not pk:
         raise rules.Violation(f"Package {package} unknown")
-    if not state.units_on(s, card_id, "US"):
+    if not state.pc_trigger(s, card_id):
         raise rules.Violation(
             f"{card_id}: a PC marker is only resolved with a friendly unit on the card [RULE 8.2.4 p.62, 3.7.2 p.17]"
         )
@@ -525,13 +525,8 @@ def contact_tail(s, new_units, prot, pdf_needs_vof=True):
     pdf_needs_vof=False keeps the series rules reading: every placed PDF counts, also one without a VOF (G! unit, Deep Bunker)."""
     for fname in new_units:
         e = s["units"][fname]
-        has_pdf = fire.is_firing(e) if pdf_needs_vof else e.get("target") is not None
-        if has_pdf and e["target"] != e["card"]:
-            for between in geometry.line_between(s, e["card"], e["target"]) or []:
-                cb = state.card(s, between)
-                if cb.get("pc") and cb.get("elevation", 1) == state.card(s, e["card"]).get("elevation", 1):
-                    state.clear_pc(cb, promote=False)
-                    prot.append(f"PC marker on {between} removed (fired over) [8.4.4]")
+        if fire.is_firing(e) if pdf_needs_vof else e.get("target") is not None:
+            fire.clear_fired_over(s, e, prot)
     for fname in new_units:
         e = s["units"][fname]
         if not e["spotted"]:
@@ -798,6 +793,9 @@ DIRECTION = {
 
 def check_placement(s, u, k, card_id, pk):
     """Placement restrictions 8.4.3 for a package unit on card k (trigger card_id)."""
+    if pk.get("place_vof", True) and state.aircraft_on(s, card_id) and not state.units_on(s, card_id, "US"):
+        # L839 [RULE 8.4.3 p.64, mission note]: a package that opens fire has no effect on an aircraft out of reach
+        return f"{k}: no effect, the marker on {card_id} was triggered by an aircraft alone (8.4.3 no effect contacts)"
     if state.units_on(s, k, "Enemy") and not u.get("_same_card_ok"):
         return f"{k}: enemies already there (8.4.3 'Other Enemy Units')"
     if u.get("vehicle"):
@@ -826,6 +824,13 @@ def check_placement(s, u, k, card_id, pk):
             return f"{k}: own enemy units between {k} and {card_id} (8.4.3 example 1: only with Overhead Fire)"
     if enemy_pdf_or_vof(s, k):
         return f"{k}: {enemy_pdf_or_vof(s, k)} (8.4.3)"
+    there = [s["units"][m] for m in state.units_on(s, card_id, "US")]
+    if u.get("vof_rating") == "G" and not no_pdf and there and all(x.get("vehicle") for x in there):
+        # L865 [RULE 8.4.3 p.64]: a G! unit opens with a Grenade Attack, which needs a target that is no vehicle
+        return f"{k}: a G! unit cannot open fire on a vehicle alone, redraw (8.4.3)"
+    if state.is_mortar(u) and pk.get("place_vof", True) and fire.mortar_terrain_ban(s, k):
+        # L826 [RULE 8.4.3 p.63, E87]: a unit that places a PDF needs a card it can open fire from
+        return f"{k}: {fire.mortar_terrain_ban(s, k)}, the package could not open fire (8.4.3)"
     return None
 
 
@@ -895,12 +900,15 @@ def _building_table_cover(s, u, place, pk, o, building_list, cover_type, cover_v
         )
     ref = building_table_ref(s, place)[1]
     building_type, building_value, upper_ = building_cover(s, place, building_list.pop(0), o.get("--building-value"))
-    no_fire = u.get("mortar") and pk.get("place_vof", True) and building_type in MORTAR_NO_FIRE_COVER
+    # L825 [RULE 7.4 p.54]: a recoilless rifle fires from building cover as little as a mortar does
+    no_fire = (
+        (u.get("mortar") or fire.is_rcl(u)) and pk.get("place_vof", True) and building_type in MORTAR_NO_FIRE_COVER
+    )
     if building_value >= cover_value and no_fire:
         # E87/ [8.4.3 p.63, 7.3.1 p.52, rules forum]: the package must be able to Open Fire on the trigger;
         # a mortar may not fire from building cover, so it keeps the cover of the package list
         prot.append(
-            f"Building table gives {building_type} (+{building_value}), but a mortar may not fire from it (7.3.1): stays in {u['cover']} (8.4.3, E87)"
+            f"Building table gives {building_type} (+{building_value}), but a {'mortar' if u.get('mortar') else 'recoilless rifle'} may not fire from it ({'7.3.1' if u.get('mortar') else '7.4'}): stays in {u['cover']} (8.4.3, E87)"
         )
         gid = commands.new_cover_marker(s, place, building_type, building_value)
         prot.append(f"{building_type} marker {gid} (+{building_value}) stays empty on {place} [{ref}]")
@@ -1340,12 +1348,15 @@ def _point_blank(u):
     return u.get("place") in ("pb", "trigger") and not u.get("optional_r") and not u.get("_same_card_ok")
 
 
-def trigger_card_blocked(s, card_id):
+def trigger_card_blocked(s, card_id, pk=None):
     """L718 [RULE 8.4.3 p.64 'Other Enemy Units': 'You cannot place an enemy package on a card that already contains
     enemy units'; Charts & Tables 2, Drawing and Placing Enemy Packages 5]: the reason why no package unit may be
     placed at Point Blank on the trigger card, else None. Markers of a package (Mines, Incoming) are no units."""
     if state.units_on(s, card_id, "Enemy"):
         return f"{card_id}: enemies already there (8.4.3 'Other Enemy Units')"
+    if pk and pk.get("place_vof", True) and state.aircraft_on(s, card_id) and not state.units_on(s, card_id, "US"):
+        # L839, L860: a package that opens fire has no effect on an aircraft out of reach
+        return f"{card_id}: no effect, the marker was triggered by an aircraft alone (8.4.3 no effect contacts)"
     return None
 
 
@@ -1470,6 +1481,13 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
             # extension only if a new card there could have LOS: (reading a: always, Hill possible) or (reading b:
             # chain so far in LOS and the last card lets LOS pass through it) [8.4.5, U19]
             # L639: at Limited Visibility a new, unlit card beyond 1 card is never in LOS [5.4, 8.4.5]
+            # L827 [RULE 9.2.1 p.70]: with illumination it can be: a package without PDF is seen on a card that would
+            # be Illuminated itself, a unit that opens fire or spots sees an Illuminated trigger card from any range
+            lit = (
+                d == 1
+                or s.get("sight") != "limited"
+                or (geometry.lit_position(s, row, col) if no_pdf else geometry.is_illuminated(s, card_id))
+            )
             between = _units_between_extension(s, u, card_id, dr, dc, d, pk)
             limit = s.get("extend_front_rows")
             if limit is not None and (dc != 0 or row > state.top_row(s) + limit or row < 1):
@@ -1488,7 +1506,7 @@ def _scan_direction(s, u, card_id, dir_name, hi, pk):
                 reasons.append(fixed)
             elif (
                 (not blind if to_range else los_ok)
-                and not (d > 1 and s.get("sight") == "limited")
+                and lit
                 and (d == 1 or to_range or geometry.see_through(state.card(s, last), (-dr, -dc), (dr, dc)) is not False)
             ):
                 missing = (row, col)
@@ -1546,6 +1564,8 @@ def direction_table(s, card_id):
     """The direction table for a trigger card: one table, or one per column band (by_column: {"1": {..}, "2-3": {..}})
     [8.4.2, Naktong M4 'Unit Placement' by column]."""
     rt = s.get("direction_table", {})
+    if card_id in rt.get("by_card", {}):  # L803: one table per card of a perimeter (its own R# column if it has one)
+        return {"column": rt.get("column", 10), **rt["by_card"][card_id]}
     if "by_column" not in rt:
         return rt
     col = state.card(s, card_id)["column"]
@@ -1561,7 +1581,7 @@ def contact_choose_places(s, own, units, card_id, o, pk, places, place_list, pro
     for idx, u in enumerate(units):
         joined = _joined_place(units, idx, u, card_id, places, o)
         if joined is not None:
-            blocked = trigger_card_blocked(s, card_id) if _point_blank(u) else None
+            blocked = trigger_card_blocked(s, card_id, pk) if _point_blank(u) else None
             if blocked:
                 raise rules.Violation(
                     f"{u.get('unit') or u.get('type_name') or 'unit'}: no Point Blank placement, {blocked}; redraw the "

@@ -145,7 +145,8 @@ def test_platoon_infiltrate_checks_every_member_before_the_draw(board, quiet):
     s["units"]["1/1"]["mine_hit"] = True  # one member may not move this turn [RULE 7.9.1]
     with pytest.raises(rules.Violation) as ex:
         commands.cmd_order(s, ["1st PLT HQ", "1st PLT HQ", "4.2.2d", "--target=32"])
-    assert "Mine marker" in str(ex.value) and "draws itself" not in str(ex.value)
+    # L885: the member stays behind and is named in the prompt; only the others draw
+    assert "1/1 stays behind" in str(ex.value) and "Mine marker" in str(ex.value) and "1/1:yes|no" not in str(ex.value)
 
 
 # ---------------------------------------------------------------- M9 (L236)
@@ -189,7 +190,7 @@ def test_supplement_and_reconstitute_remove_teams_via_remove_from_play(board, qu
     )
     assert s["units"]["2/1"]["steps"] == 2
     assert {"Fire Team 2", "Assault Team 1"} <= set(s["removed_from_play"])
-    assert s["cards"]["22"]["assets_ground"] == ["Rifle Grenade"]
+    assert s["units"]["2/1"]["assets"] == ["Rifle Grenade"]  # L820: the team takes it into the squad
 
 
 # ---------------------------------------------------------------- M11 (L238)

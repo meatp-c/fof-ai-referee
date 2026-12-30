@@ -9,11 +9,26 @@ FPL_DIAGONALS = {"left": (1, -1), "right": (1, 1)}  # towards the enemy edge (hi
 
 
 def defensive(s):
-    return s.get("type") == "defensive" and s.get("mlr_row") is not None
+    return s.get("type") == "defensive" and (s.get("mlr_row") is not None or bool(s.get("perimeter")))
+
+
+def perimeter_cards(s):
+    """L803: a defensive position held as a box (setup key perimeter: centre card and the cards around it by their
+    position FL, F, FR, L, R, BL, B, BR); the MLR is the frame around these cards. Empty without the key."""
+    p = s.get("perimeter") or {}
+    return ([p["center"]] if p.get("center") else []) + sorted((p.get("cards") or {}).values())
+
+
+def perimeter_area(s, k):
+    """'center', 'perimeter' or None for a card of a perimeter mission."""
+    p = s.get("perimeter") or {}
+    return "center" if k == p.get("center") else "perimeter" if k in (p.get("cards") or {}).values() else None
 
 
 def behind_mlr(s, k):
-    """Cards on the friendly side of the MLR (it lies between row mlr_row and mlr_row + 1)."""
+    """Cards on the friendly side of the MLR (it lies between row mlr_row and mlr_row + 1, or around the perimeter)."""
+    if s.get("perimeter"):
+        return perimeter_area(s, k) is not None
     c = state.card(s, k)
     return c["row"] <= s["mlr_row"] and not c.get("outside") and not c.get("staging")
 
@@ -25,6 +40,18 @@ def place_scheduled_pcs(s, prot):
     """[RULE 8.2.2 p.62] 'In the Enemy Activity Check Segment, place PC markers on all of the cards on the rows
     indicated.' The letters per turn and row come from the mission's Attack Timing Table (attack_timing)."""
     rows = (s.get("attack_timing") or {}).get(str(s["turn"])) or {}
+    if s.get("perimeter"):  # L803: the table of a perimeter mission names the centre card and the perimeter cards
+        for area in ("center", "perimeter"):
+            ks = sorted(k for k in perimeter_cards(s) if perimeter_area(s, k) == area)
+            if not rows.get(area) or not ks:
+                continue
+            for k in ks:
+                s["cards"][k]["pc"] = rows[area]
+                s.setdefault("pc_start", {}).setdefault(k, rows[area])
+            prot.append(
+                f"{area.capitalize()}: place PC {rows[area]} on {', '.join(ks)} [8.2.2 p.62, Attack Timing Table]"
+            )
+        return
     for r, letter in sorted(rows.items(), key=lambda x: -int(x[0])):
         ks = sorted(
             k for k, c in s["cards"].items() if c["row"] == int(r) and not c.get("outside") and not c.get("staging")
@@ -35,6 +62,66 @@ def place_scheduled_pcs(s, prot):
             s["cards"][k]["pc"] = letter
             s.setdefault("pc_start", {}).setdefault(k, letter)  # 'scheduled PC marker' counts for Cleared (1.2.7)
         prot.append(f"Row {r}: place PC {letter} on {', '.join(ks)} [8.2.2 p.62, Attack Timing Table]")
+
+
+# ---- 7.9.2 Claymore Mines
+
+
+def claymore_place(s, card_id, who, prot):
+    """One Claymore of the card goes off against the enemy unit who: -4 in the Combat Effects Segment."""
+    c = state.card(s, card_id)
+    e = s["units"].get(who)
+    if not c.get("claymore"):
+        raise rules.Violation(f"No Claymore left on {card_id}")
+    if not e or e["side"] != "Enemy" or e.get("card") != card_id or e.get("vehicle") or e.get("claymore"):
+        raise rules.Violation(f"Claymore on {card_id}: {who} is no enemy unit on that card without a Claymore marker")
+    value = (s.get("claymore_setup") or {}).get("value", -4)
+    e["claymore"] = value
+    c["claymore"] -= 1
+    if not c["claymore"]:
+        del c["claymore"]
+    prot.append(
+        f"Claymore on {card_id}: place the Claymore marker ({value}) on {who}; it attacks in this Combat Effects "
+        "Segment and is removed in the Clean Up [7.9.2 p.54]"
+    )
+
+
+def claymore_trigger(s, prot):
+    """[RULE 7.9.2 p.54] At the end of the Enemy Activity Check Segment and of the Potential Contact Evaluation
+    Segment a Claymore not yet placed goes onto one enemy unit on its card, a random one among several."""
+    for k in sorted(k for k, c in s["cards"].items() if c.get("claymore")):
+        free = sorted(
+            n
+            for n in state.units_on(s, k, "Enemy")
+            if not s["units"][n].get("claymore") and not s["units"][n].get("vehicle")
+        )
+        if not free:
+            continue
+        if len(free) > s["cards"][k]["claymore"]:
+            raise rules.Violation(
+                f"Claymore on {k}: draw the attacked unit by R# (column {len(free)}) from {', '.join(free)}, then "
+                f"book: claymore {k} <unit> [7.9.2 p.54]"
+            )
+        for n in free:
+            claymore_place(s, k, n, prot)
+
+
+def cmd_claymore(s, args):
+    """claymore <card> <unit>: the Claymore of the card against the enemy unit drawn by R# (7.9.2)."""
+    from . import enemy
+
+    rules.need(args, 2, "claymore <card> <unit>")
+    if s["phase"] not in (enemy.enemy_segments(s)[1], "3.7.2"):
+        raise rules.Violation(
+            "A Claymore goes off at the end of the Enemy Activity Check Segment or of the Potential Contact "
+            f"Evaluation Segment, currently {s['phase']} [7.9.2 p.54]"
+        )
+    from . import briefing
+
+    prot = []
+    claymore_place(s, args[0], args[1], prot)
+    state.save_state(s, "; ".join(prot), "7.9.2 p.54")
+    briefing.print_board(prot, s)
 
 
 # ---- FPF 7.16.2D
@@ -56,11 +143,14 @@ def fpf_place(s, card_id, agency, prot):
             )
     if state.units_on(s, card_id, "US"):
         raise rules.Violation(f"{card_id} is occupied by friendly forces [7.16.2D p.58]")
-    seen = [
+    from . import fire_support
+
+    seen = [  # L882: a 'PLT HQ' column stands for every PLT HQ
         n
-        for n in s.get("cff_observers") or {}
-        if n in s["units"]
-        and s["units"][n].get("card")
+        for n, e in s["units"].items()
+        if e["side"] == "US"
+        and fire_support.cff_observer_key(s, n, e) in (s.get("cff_observers") or {})
+        and e.get("card") in s["cards"]
         and geometry.los(s, s["units"][n]["card"], card_id, daylight=True, ha=geometry.height_bonus(s, s["units"][n]))[
             0
         ]
@@ -240,6 +330,10 @@ def mlr_move_check(s, e, n, target_card, action_id):
         return
     if state.card(s, target_card).get("staging"):  # L640: the Staging Area lies behind the MLR [2.5A]
         return
+    if s.get("perimeter"):  # L803: the mission keeps every unit on the perimeter and centre cards
+        raise rules.Violation(
+            f"{target_card} lies outside the perimeter; units stay on the perimeter and centre cards [{s['perimeter'].get('rule', 'mission rule')}]"
+        )
     if e["type"] != "Assault Team" or state.card(s, target_card)["row"] > s["mlr_row"] + 1:
         raise rules.Violation(
             f"{target_card} lies in front of the MLR; only Assault Teams scout up to one row ahead [RULE 2.4.1B p.10]"
@@ -277,6 +371,9 @@ def flanks_open(s, prot):
             continue
         c = state.card(s, e["card"])
         k = geometry.card_at(s, c["row"] - 1, c["column"])
+        if k is None:
+            prot.append(f"{n}: no card behind {e['card']}, stays")
+            continue
         if e.pop("fpl", None):
             e.pop("fpl_firing", None)
             prot.append(f"{n}: remove the FPL marker (forced to move)")
@@ -299,7 +396,7 @@ def fall_back_advance(s, hq, target_card, prot):
         or state.card(s, target_card)["row"] != s["mlr_row"] + 1
     ):
         raise rules.Violation(f"--to=<card adjacent to {e['card']} on row {s['mlr_row'] + 1}> (over the MLR)")
-    rows = sorted({x["row"] for x in s["cards"].values()})
+    rows = sorted({x["row"] for x in s["cards"].values() if not x.get("staging")})  # L883: no map row (2.5)
     if s["mlr_row"] + 1 - rows[0] + 1 > 4:
         raise rules.Violation("No more than 4 rows can be behind the MLR")
     if s["mlr_row"] + 2 > rows[-1]:
@@ -321,7 +418,8 @@ def objective_status(s):
 
     need = (s.get("objective_rules") or {}).get("defend_secure", 0)
     ks = [k for k in s["cards"] if behind_mlr(s, k) and campaign.is_secured(s, k)]
-    return len(ks) >= need, f"{len(ks)} of {need} cards behind the MLR secured ({', '.join(sorted(ks)) or 'none'})"
+    where = "of the perimeter and centre" if s.get("perimeter") else "behind the MLR"
+    return len(ks) >= need, f"{len(ks)} of {need} cards {where} secured ({', '.join(sorted(ks)) or 'none'})"
 
 
 def xp_mission_end(s, prot):
@@ -329,6 +427,13 @@ def xp_mission_end(s, prot):
     from . import campaign
 
     tab = s["campaign"].get("xp_table", {})
+    if s.get("perimeter"):  # L803: points per Secured perimeter card and for the Cleared centre card
+        for k in perimeter_cards(s):
+            if perimeter_area(s, k) == "perimeter" and campaign.is_secured(s, k):
+                campaign.book_xp(s, tab.get("perimeter_secured", 1), f"Perimeter card {k} secured", prot)
+            elif perimeter_area(s, k) == "center" and campaign.is_cleared(s, k):
+                campaign.book_xp(s, tab.get("center_cleared", 3), f"Centre card {k} cleared", prot)
+        return
     for k in sorted(s["cards"]):
         c = s["cards"][k]
         if c.get("outside") or c.get("staging") or not campaign.is_cleared(s, k):

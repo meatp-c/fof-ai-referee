@@ -601,7 +601,16 @@ def apply_result(s, target, res, prot):
         key = "enemy_truck" if "Truck" in (target_unit.get("vehicle") or "") else "enemy_tank"
         campaign.book_xp(s, campaign.xp_table(s, key), f"{target} {res}", prot)
     crew = chart(target_unit)[2] or 0
+    if res in ("Brewed Up", "Knocked Out", "Retreat"):
+        riders = passengers(s, target)  # L856 [RULE 10.7 p.74]: the passengers share the fate of the vehicle
+        for p in riders:
+            s["units"][p].pop("on_board")
     if res == "Brewed Up":
+        for p in riders:
+            combat.lose_items(s["units"][p])
+            for _ in range(state.steps(s["units"][p])):
+                combat.make_casualty(s, s["units"][p], prot, p)
+            combat.remove_from_play(s, p, prot, f"on board {target} when it brewed up", as_casualty=True)
         # crew steps become Casualties of their own side; through combat.make_casualty,
         # the one casualty path (mission total only in campaign, as for infantry)
         for _ in range(crew):
@@ -622,14 +631,25 @@ def apply_result(s, target, res, prot):
             ft.update(area=cid, status=[rules.EXPOSED], crew_hit_open=True)
             s["units"][fn] = ft
             crew_names.append(fn)
+        for p in riders:
+            for _ in range(state.steps(s["units"][p])):
+                fn = commands.new_name(s, "Fire Team", side=target_unit["side"], card=target_unit["card"])
+                ft = combat.new_lat(s["units"][p], "Fire Team", p)
+                ft.update(area=cid, status=[rules.EXPOSED], crew_hit_open=True)
+                s["units"][fn] = ft
+                crew_names.append(fn)
+            combat.remove_from_play(s, p, prot, f"on board {target} when it was knocked out, now Fire Teams")
         combat.remove_from_play(s, target, prot, f"Knocked Out: Wreck marker {cid} (cover +{val}) on {card_id}")
         if crew_names:
             prot.append(
-                f"Crew: {', '.join(crew_names)} under the Wreck {cid}, Exposed; each takes a HIT now: draw a second card per team and "
+                f"Crew and passengers: {', '.join(crew_names)} under the Wreck {cid}, Exposed; each takes a HIT now: draw a second card per team and "
                 + ", ".join(f'fof.py hit "{x}" HIT <letters>' for x in crew_names)
                 + " [10.7 p.74]"
             )
     elif res == "Retreat":
+        for p in riders:
+            combat.lose_items(s["units"][p])
+            combat.remove_from_play(s, p, prot, f"on board {target}, leaves the map with it")
         combat.remove_from_play(s, target, prot, "Retreat: the vehicle leaves the map for the rest of the mission")
     elif res == "Pinned":
         if not state.pinned(target_unit):
@@ -839,8 +859,13 @@ def run_cf(s, n, step, prot):
     if target_unit_name not in s["units"]:
         prot.append(f"{n}: Concentrate Fire target {target_unit_name} is gone, no marker")
         return
+    e = s["units"][n]
+    before = fire.cf_counts(s, s["units"][target_unit_name]["card"])
     for m in enemy.cf_stack(s, target_unit_name):
         s["units"][m]["cf"] = s["units"][m].get("cf", 0) + 1
+    fire.track_concentrated(s, e, before)  # L871 [RULE 7.11.5 p.56]
+    if combat.fire_ammo(e):  # L871 [RULE 7.18.4 p.61]: a successful Concentrate Fire costs one more point
+        combat.ammo_use(s, n, e, 1, "successful Concentrate Fire", prot)
     prot.append(
         f"Concentrated Fire marker on {target_unit_name} (stack: {', '.join(enemy.cf_stack(s, target_unit_name))}) [10.5.2 B, 7.11]"
     )

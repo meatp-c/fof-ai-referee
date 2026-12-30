@@ -33,6 +33,20 @@ def _cff_target(s, observer_unit, o, fm):
     return target_card
 
 
+def flight_markers(s, agency):
+    """L838 [RULE 10.8.5 p.76]: the markers of a flight of that agency on the map as (card, marker): Pending ones and
+    the active VOF it attacks with (agencies of fm_vof_type only)."""
+    if agency not in (s.get("fm_vof_type") or {}):
+        return []
+    return [(k, x) for k, c in s["cards"].items() for x in c.get("external", []) if x.get("agency") == agency]
+
+
+def flight_second_turn(s, agency):
+    """The flight stays for its second turn: its active markers leave in this Clean Up, a new call may redirect it."""
+    marks = flight_markers(s, agency)
+    return bool(marks) and all(x.get("until_turn") == s["turn"] for _k, x in marks)
+
+
 def _cff_agency(s, o, fm):
     """The firing agency (--agency, or the only one of the mission): it has a Fire Mission left and is not displacing."""
     fm_values = s["fm_values"]
@@ -41,7 +55,9 @@ def _cff_agency(s, o, fm):
         raise rules.Violation(
             f"Specify --agency={'|'.join(fm_values)} ({', '.join(f'{a} {w:+d}' for a, w in fm_values.items())}) [FM1 p.36, 7.16.1 p.58]"
         )
-    if isinstance(fm, dict) and fm.get(agency, 0) <= 0:
+    if flight_markers(s, agency) and not flight_second_turn(s, agency):
+        raise rules.Violation(f"{agency}: only one flight can be in play at once, it attacks this turn [10.8.5 p.76]")
+    if isinstance(fm, dict) and fm.get(agency, 0) <= 0 and not flight_second_turn(s, agency):
         raise rules.Violation(f"No {agency} Fire Mission left ({fm}) [7.16.1, Normandy M1 p.17]")
     blocked = s.get("fm_blocked") or {}
     bg = blocked.get("group")
@@ -114,7 +130,7 @@ def cff_precheck(s, observer_unit, name, o):
     else:
         base = observer.get(key, s.get("cff_cards", 2))
     if agency in s.get("fm_air", []):
-        air_strike_mark(s, target_card)
+        air_strike_mark(s, target_card, name)
         return base, 0, agency  # no Target marker for aircraft
     marked = agency and s.get("target_marker", {}).get(target_marker_key(s, agency)) == target_card
     return base, 1 if marked else 0, agency  # [RULE 7.16.5 p.59] +1 card on the Target marker
@@ -123,7 +139,7 @@ def cff_precheck(s, observer_unit, name, o):
 COLORED_SMOKE = ("Red Smoke", "Green Smoke", "Yellow Smoke", "Purple Smoke")
 
 
-def air_strike_mark(s, target_card):
+def air_strike_mark(s, target_card, observer=None):
     """L696 [RULE 7.16.2 G p.58] 'You must first place a mark before you can attempt an Air Strike ... A mark is either
     a colored smoke pyrotechnic placed on the closest friendly card to the target or a WP Fire Mission on the intended
     target. An Air Strike can be called while the WP Fire Mission is still Pending.' Returns the card of the mark."""
@@ -132,6 +148,11 @@ def air_strike_mark(s, target_card):
         for x in state.card(s, target_card).get("external", [])
     ):
         return target_card
+    marks = s.get("strobe_marks") or {}
+    if observer in marks and marks[observer] == s["units"][observer]["card"]:
+        return marks[observer]  # L803: the observer's own strobe light (night missions)
+    if observer is None and marks:
+        return sorted(marks.values())[0]
     own = {e["card"] for e in s["units"].values() if e["side"] == "US" and not state.card(s, e["card"]).get("staging")}
     dist = {k: geometry.distance(s, k, target_card) for k in own}
     closest = sorted(k for k in own if dist[k] == min(dist.values())) if dist else []
@@ -141,7 +162,9 @@ def air_strike_mark(s, target_card):
     raise rules.Violation(
         f"Air Strike on {target_card}: place a mark first, either colored smoke on the closest friendly card "
         f"({' or '.join(closest) or 'none on the map'}; Deploy Pyrotechnic 4.2.1c) or a WP Fire Mission on {target_card} "
-        f"(may still be Pending) [RULE 7.16.2 G p.58]"
+        f"(may still be Pending)"
+        + ("; at night the observer marks its own card with --asset=Strobe" if s.get("strobe_lights") else "")
+        + " [RULE 7.16.2 G p.58]"
     )
 
 
@@ -167,11 +190,11 @@ def target_marker_key(s, agency):
     return agency
 
 
-def short_place(s, observer_unit, target_card, o, agency=None):
+def short_place(s, observer_unit, target_card, o, agency=None, observer=None):
     """[RULE 7.16.4 p.59] Short: one card closer to the observer along the LOS; observer on the target card: random adjacent
     card. 'When a "Short" is drawn for an Air Strike, randomly choose a card adjacent to the mark' (L698)."""
     if agency in s.get("fm_air", []):
-        mark = air_strike_mark(s, target_card)
+        mark = air_strike_mark(s, target_card, observer)  # L837: the mark of this observer, not any strobe light
         pl = o.get("--place")
         if not pl or not geometry.adjacent(s, mark, pl):
             nb = [k for k in s["cards"] if geometry.adjacent(s, mark, k)]
@@ -338,7 +361,7 @@ def order_call_for_fire(s, ctx):
         return
     place = ctx.o.get("--place", target_card)
     if ctx.o.get("--short") == "yes":
-        place = short_place(s, ctx.recipient, target_card, ctx.o, ctx.agency)
+        place = short_place(s, ctx.recipient, target_card, ctx.o, ctx.agency, ctx.target_name)
     if s.get("fm_values") and "Illum" in ctx.agency:
         _cff_illumination(s, ctx, target_card, place)
     elif s.get("fm_values"):
@@ -414,9 +437,22 @@ def _cff_pending(s, ctx, target_card, place):
         "agency": ctx.agency,
         "side": "US",
         **({"air": True} if air else {}),
+        # L803 [RULE 10.8.5 p.76]: Attack Helicopters attack with their VOF; they may stay a second turn
+        **({"vof_type": s["fm_vof_type"][ctx.agency]} if ctx.agency in (s.get("fm_vof_type") or {}) else {}),
     }
+    if flight_second_turn(s, ctx.agency):
+        # L838 [RULE 10.8.5 p.76]: a flight in its second turn is sent to a new target by a new call; it is the same
+        # flight, so no mission is used, the old markers go and the new ones leave in this Clean Up
+        for k, x in flight_markers(s, ctx.agency):
+            state.card(s, k)["external"].remove(x)
+        pending["last_turn"] = True
+        ctx.prot.append(
+            f"{ctx.agency}: the flight of last turn is redirected (second and last turn), remove its markers from the "
+            "old target cards; no new mission is used [10.8.5 p.76]"
+        )
+    else:
+        use_fire_mission(s, ctx.agency)
     state.card(s, place).setdefault("external", []).append(pending)
-    use_fire_mission(s, ctx.agency)
     bat = options.list_option(ctx.o, "--battalion")
     if bat:
         gr = s.get("fm_group", {}).get(ctx.agency, ctx.agency)
@@ -435,9 +471,11 @@ def _cff_pending(s, ctx, target_card, place):
         ctx.prot.append(
             f"Battalion Fire Mission: additional Pending markers {ctx.agency} ({value:+d}) on {', '.join(bat)}, without observer LOS [RULE 7.16.2B p.58]"
         )
-    if ctx.agency in s.get("fm_two_cards", []) and place == target_card:
+    optional = ctx.agency in s.get("fm_second_optional", []) and place == target_card and ctx.o.get("--second")
+    if (ctx.agency in s.get("fm_two_cards", []) and place == target_card) or optional:
         # L728 [Heartbreak Ridge M3 p.22 'A successful Napalm attack hits the target card and 1 adjacent card'; rules
-        # forum: the player chooses the second card, it may be out of the observer's LOS]
+        # forum: the player chooses the second card, it may be out of the observer's LOS]; L803: Attack Helicopters
+        # may attack one adjacent card as well (10.8.5), --second is optional for them
         k2 = ctx.o.get("--second")
         if (
             not k2
@@ -459,7 +497,14 @@ def _cff_pending(s, ctx, target_card, place):
     ctx.prot.append(
         f"Pending Fire Mission Marker {ctx.agency} (value {value:+d}) on {place}"
         + (f" (Short, one card closer to the observer instead of {target_card})" if place != target_card else "")
-        + f"; Fire Missions: {s['fire_missions']}; becomes active in 3.7.1 ({'Air Strike!' if air else 'Incoming!'}), takes effect in 3.7.4, is removed in 3.7.1 of the following turn [RULE 7.16.3 p.59, 3.7.1 p.17]"
+        + f"; Fire Missions: {s['fire_missions']}; "
+        + (
+            "becomes active in 3.7.1 as the VOF of the flight and takes effect in 3.7.4"
+            + (" of this turn only" if pending.get("last_turn") else " of this turn and the next")
+            + " [10.8.5 p.76]"
+            if "vof_type" in pending
+            else f"becomes active in 3.7.1 ({'Air Strike!' if air else 'Incoming!'}), takes effect in 3.7.4, is removed in 3.7.1 of the following turn [RULE 7.16.3 p.59, 3.7.1 p.17]"
+        )
     )
     own = state.units_on(s, place, "US")
     if own:
@@ -472,6 +517,77 @@ def _cff_pending(s, ctx, target_card, place):
         )
     else:
         ctx.prot.append("Short: no successful Call for Fire, no Target marker placed or moved (K54, rules forum)")
+
+
+def cmd_gunship(s, args):
+    """gunship <card> [--vof=<card>,..] [--illum=<card>,..]: the Fixed Wing Gunship of the mission (setup key gunship)
+    [RULE 10.8.7 p.77]. At the beginning of the AT Combat & Vehicle Movement Phase it moves to any card without an
+    order, then places up to three Heavy Weapons VOF and three air-dropped illumination markers on its card or
+    adjacent cards. The VOF markers stay until it places them anew, hit both sides and need no target [rules forum]."""
+    from . import briefing
+
+    g = s.get("gunship")
+    if not g:
+        raise rules.Violation("This mission has no Fixed Wing Gunship")
+    o = options.parse_opts(args)
+    pos = [a for a in args if not a.startswith("--")]
+    rules.need(pos, 1, "gunship <card> [--vof=<card>,..] [--illum=<card>,..]")
+    if s["phase"] != "3.6":
+        raise rules.Violation(
+            f"The Gunship moves and fires in the AT Combat & Vehicle Movement Phase (3.6), currently {s['phase']} [10.8.7 p.77]"
+        )
+    if g.get("turn") == s["turn"]:
+        raise rules.Violation(f"{g['name']} has already placed its markers this turn [10.8.7 p.77]")
+    card_id = pos[0]
+    c = state.card(s, card_id)
+    if c.get("staging"):
+        raise rules.Violation("The Gunship is placed on a terrain card [10.8.7 p.77]")
+    if s.get("perimeter"):
+        from . import defense
+
+        if not defense.behind_mlr(s, card_id):  # L822: no unit outside the area of operations, aircraft included
+            raise rules.Violation(
+                f"{g['name']} stays on the cards of the perimeter; its markers reach the adjacent cards [10.8.7 p.77]"
+            )
+    vof, illum = options.list_option(o, "--vof"), options.list_option(o, "--illum")
+    for what, ks, limit in (("Heavy Weapons VOF", vof, g.get("vof", 3)), ("illumination", illum, g.get("illum", 3))):
+        if len(ks) > limit or len(set(ks)) != len(ks):
+            raise rules.Violation(f"At most {limit} {what} markers, one per card [10.8.7 p.77]")
+        for k in ks:
+            if geometry.distance(s, card_id, k) > 1 or state.card(s, k).get("staging"):
+                raise rules.Violation(f"{k} is not the card of {g['name']} or adjacent to it [10.8.7 p.77]")
+    prot = [f"{g['name']} moves to {card_id} (no order, not vulnerable to AT Combat) [10.8.7 p.77]"]
+    for k2, c2 in s["cards"].items():
+        old = [x for x in c2.get("external", []) if x.get("gunship")]
+        if old:
+            c2["external"] = [x for x in c2["external"] if not x.get("gunship")]
+            prot.append(f"{k2}: remove the Heavy Weapons VOF marker of {g['name']}")
+    value = g.get("value", rules.VOF_VALUE["H"])
+    for k in vof:
+        state.card(s, k).setdefault("external", []).append(
+            {"type": "H", "value": value, "source": g["name"], "side": "US", "gunship": True}
+        )
+        own = state.units_on(s, k, "US")
+        prot.append(
+            f"{k}: Heavy Weapons VOF marker ({value:+d}) of {g['name']}, hits every unit on the card"
+            + (f"; WATCH friendly fire: {', '.join(own)}" if own else "")
+        )
+    iv = (s.get("illum_values") or {}).get(g.get("illum_type", "Air Dropped Illum")) or {"top": -3, "bottom": -1}
+    for k in illum:
+        state.card(s, k).setdefault("illum", []).append(
+            {"top": iv["top"], "bottom": iv.get("bottom"), "source": g["name"]}
+        )
+        prot.append(
+            f"{k}: Air Dropped Illumination marker ({iv['top']:+d}, adjacent cards {iv.get('bottom')}); removed in the Clean Up [9.2 p.70]"
+        )
+    g["at"], g["turn"] = card_id, s["turn"]
+    fire.cease_fire_on_los_loss(s, prot)
+    fire.open_fire(s, prot)
+    note = fire.update_activity(s)
+    if note:
+        prot.append(note)
+    state.save_state(s, "; ".join(prot), "10.8.7 p.77")
+    briefing.print_board(prot, s)
 
 
 def _cff_pending_legacy(s, ctx, place):

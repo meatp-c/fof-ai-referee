@@ -117,6 +117,8 @@ Action ids follow the Action Menus (4.2.2a Move, 4.2.2b Move a Platoon, 4.2.2c I
   four played at the table to the end, with the Between Mission Sequences in the tool.
 - Korea (Heartbreak Ridge, Missions 5 and 6): an attack along a sharp crest and a night defense with Bunkers, Final
   Protective Lines and registered Final Protective Fire, both played at the table to the end.
+- Vietnam (Mission 2): a night defense held as a perimeter of nine cards, with Claymores, Starlight Scopes, illumination,
+  Strobe lights, a Fixed Wing Gunship and Attack Helicopters; played to the end once.
 - Vietnam (Mission 1): a planned helicopter assault in four waves onto a Landing Zone in the middle of a map without a
   Staging Area (load plan, the boxes of the Helicopter Control Card, landing and take-off under fire, loiter and
   abort), enemy squads drawn from a cup, packages in eight directions with map extension to every side, Tunnels, an
@@ -126,7 +128,7 @@ Action ids follow the Action Menus (4.2.2a Move, 4.2.2b Move a Platoon, 4.2.2c I
 - One code base: the same `fof.py` is the file used in play, so every fix found at the table lands here.
   `CHANGELOG.md` lists the changes.
 - Vehicles and AT combat (chapter 10) cover the WWII rows of the Vehicle and AT Weapons chart as used in Normandy
-  Missions 6 and 7, plus the Korea rows used in Naktong Mission 1 (T-34/85, SU-76M, M26, Quad .50, 57mm and 75mm RCL). Transport helicopters and the planned helicopter assault (11.1, 11.2) are covered as far as the first Vietnam mission uses them; the AT draw against a helicopter is still made by the player and booked with `heli result`. Not implemented: attack helicopters, gunships, mid-game air assaults, urban combat (13.0).
+  Missions 6 and 7, plus the Korea rows used in Naktong Mission 1 (T-34/85, SU-76M, M26, Quad .50, 57mm and 75mm RCL). Transport helicopters and the planned helicopter assault (11.1, 11.2) are covered as far as the first Vietnam mission uses them; the AT draw against a helicopter is still made by the player and booked with `heli result`. A Fixed Wing Gunship (10.8.7) and Attack Helicopters called like an Air Strike (10.8.5) are built for the second Vietnam mission. Not implemented: Reaction Fire against attack helicopters, mid-game air assaults, urban combat (13.0).
   Other campaigns need their own setup data and may need code for their special rules.
 - Where the rules are unclear the tool uses a documented reading. `fof.py options` lists these, and output marks
   them as `[open Uxx]`. You can switch them in the setup's `options`.

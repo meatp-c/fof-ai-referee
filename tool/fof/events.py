@@ -21,6 +21,13 @@ def find_event(s, item_list, r):
     return None
 
 
+def has_column(s, friend):
+    """L836: does the mission's event table of that side have a column for the current turn? A table that ends
+    before the last turn leaves the later turns without an event and without a draw."""
+    tab = (s.get("event_tables") or {}).get("friendly" if friend else "enemy") or []
+    return any(int((t.split("-") + [t])[0]) <= s["turn"] <= int((t.split("-") + [t])[1]) for ev in tab for t in ev["r"])
+
+
 def cmd_heat(s, args):
     """[Naktong M1 p.17] heat <unit> yes|no: the Heat Casualties draw (R#1/4) of a unit just marked Exposed.
     also heat <unit> <R#/4 value 1-4>; 1 is the loss, 2-4 none (a read-off value was once taken for yes)."""
@@ -73,6 +80,11 @@ def cmd_event(s, args):
     if s.get("events_done") == [s["turn"], s["phase"]]:
         raise rules.Violation("The event of this segment has already been resolved")
     friend = s["phase"] == "3.1"
+    if not has_column(s, friend) and not (not friend and planned_counter_attack(s)):
+        raise rules.Violation(
+            f"The {'Friendly' if friend else 'Enemy'} Higher HQ Event table of this mission has no column for turn "
+            f"{s['turn']}: no event, no draw; go on with 'phase next'"
+        )
     if len(args) < 2:  # short input ('event no') gave a traceback
         raise rules.Violation("event <card no> yes <R#> [--who=..] | event <card no> no (card no unknown: ?)")
     num, icon = args[0], args[1]
@@ -635,6 +647,18 @@ def _friendly_ammo_resupply(s, ev, o, prot, i):
     )
 
 
+def _friendly_attack_helicopters(s, ev, o, prot, i):
+    """L803 [RULE 10.8.5 p.76]: one flight of Attack Helicopters becomes available for a Call for Fire like an Air
+    Strike (mark needed)."""
+    agency = ev.get("agency", "Attack Helicopters")
+    s.setdefault("fire_missions", {})[agency] = s["fire_missions"].get(agency, 0) + ev.get("missions", 1)
+    prot.append(
+        f"{agency}: one flight is available; call it like an Air Strike (mark first, 7.16.2 G), a successful call may "
+        "name one adjacent card with --second=<card>; the flight attacks again next turn and leaves. By hand: Reaction "
+        "Fire against the helicopters and their loss (10.5.4, 10.7) [10.8.5 p.76]"
+    )
+
+
 FRIENDLY_EVENTS = (
     (lambda i, ev: i in ("situation_report", "comm_trouble"), _friendly_situation_report),
     (lambda i, ev: i == "tank_support", _friendly_tank_support),
@@ -659,6 +683,7 @@ FRIENDLY_EVENTS = (
     (lambda i, ev: i == "flanks_open", lambda s, ev, o, prot, i: defense.flanks_open(s, prot)),
     (lambda i, ev: i == "wants_progress", _friendly_wants_progress),
     (lambda i, ev: i == "resupply_helicopter", _friendly_resupply_helicopter),
+    (lambda i, ev: i == "attack_helicopters", _friendly_attack_helicopters),
 )
 
 
@@ -689,7 +714,10 @@ def _enemy_displace(s, ev, o, prot, i, without_us):
     test = {
         "displace_mortars": state.is_mortar,
         "displace_leaders": lambda e: bool(e.get("leader")),
-        "displace_hmgs": lambda e: "HMG" in (e.get("type_name") or ""),  # German HMG, NKPA HMG
+        # L851: the mission may name the counter types (Vietnam 'VC MG Team'); otherwise German HMG, NKPA HMG
+        "displace_hmgs": lambda e: (
+            e.get("type_name") in ev["types"] if ev.get("types") else "HMG" in (e.get("type_name") or "")
+        ),
     }[i]
     for n, e in list(s["units"].items()):
         if e["side"] == "Enemy" and e["card"] in without_us and test(e):
@@ -713,6 +741,14 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
             continue
         if e.get("on_board"):  # [Naktong M4 MSR 2] no actions from Events while mounted in a truck
             continue
+        # L859 [RULE 8.6.2 p.66]: only a unit that acts or attempts something loses its Activity Check
+        if not state.pinned(e) and (e["type"] == "Assault Team" or (state.fire_team_side(e) and e.get("ooa_flip"))):
+            prot.append(
+                f"{n}: Assault Team is already the highest LAT, no upgrade [6.5.1 'Rallying Generic LATs', L165]"
+                if e["type"] == "Assault Team"
+                else f"{n} stays on its Fire Team side: Out of Ammo, only resupply flips it back [7.18.2, L228]"
+            )
+            continue
         s["event_units"].append(n)  # no Activity Check in the check segment (prepare_enemy_check)
         if fire.vof_against(s, e["card"], "Enemy") is None:
             if state.pinned(e):
@@ -730,18 +766,11 @@ def _enemy_rally(s, ev, o, prot, i, without_us):
             elif state.fire_team_side(e):
                 e["status"].remove(rules.FIRE_TEAM_SIDE)
                 prot.append(f"{n}: back to the front side (no VOF) [4.2.3f]")
-            elif e["type"] == "Assault Team":
-                prot.append(
-                    f"{n}: Assault Team is already the highest LAT, no upgrade [6.5.1 'Rallying Generic LATs', L165]"
-                )
-        elif e["type"] == "Assault Team" and not state.pinned(e):
-            prot.append(
-                f"{n}: Assault Team is already the highest LAT, no upgrade [6.5.1 'Rallying Generic LATs', L165]"
-            )
         else:
             s.setdefault("rally_open", []).append(n)
+            lead = enemy.leader_cards(s, e)
             prot.append(
-                f'{n}: Rally under VOF: {comms.enemy_rally_cards(e)[0]} cards (base 2, experience {e.get("experience")}), word Rally; fof.py enemyaction "{n}" Rally --success=yes|no'
+                f'{n}: Rally under VOF: {comms.enemy_rally_cards(e)[0] + lead} cards (base 2, experience {e.get("experience")}{", Leader +1" if lead else ""}), word Rally; fof.py enemyaction "{n}" Rally --success=yes|no'
             )
     prot.append(f"These units make no further Activity Check in {enemy.enemy_segments(s)[1]} [3.4.1 p.16]")
 
@@ -780,6 +809,32 @@ def edge_fall_back(s, e, us_cards):
     return sorted(cands), None
 
 
+def away_fall_back(s, e):
+    """L833, setup key away: a Fall Back event that leads away from the closest US unit towards the best terrain. The
+    cards on the far side of the closest US-occupied card(s) (enemy.fall_back_sides, K120) that hold no US unit, of
+    those the highest printed C&C value. Returns (candidate cards, reason to stay)."""
+    sides = enemy.fall_back_sides(s, e)
+    if not sides:
+        return [], "has no US unit to fall back from"
+
+    def open_step(k):
+        if k is None or not geometry.step_ok(s, e["card"], k) or state.units_on(s, k, "US"):
+            return False
+        if enemy.restricted_mover(e) and fire.vof_against(s, k, "Enemy") is not None:
+            return False  # E90 [RULE 4.2.5 p.26]
+        try:
+            commands.diagonal_pdf_check(s, e, k)  # [RULE 5.1.2 p.32]
+        except rules.Violation:
+            return False
+        return True
+
+    cards = sorted({k for p in sides.values() for r, c in p if open_step(k := enemy._map_card_at(s, r, c))})
+    if not cards:
+        return [], "has no card that leads away from the US units"
+    best = max(state.card(s, k).get("cc") or 0 for k in cards)
+    return [k for k in cards if (state.card(s, k).get("cc") or 0) == best], None
+
+
 def _enemy_fall_back(s, ev, o, prot, i, without_us):
     # L737, setup key near_us: 'All non-paralyzed units on or adjacent to a US-occupied card move straight back'
     near = ev.get("near_us")
@@ -788,7 +843,11 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
         for u in s["units"].values()
         if u["side"] == "US" and u.get("card") in s["cards"] and not s["cards"][u["card"]].get("staging")
     }
-    picks = dict(x.rsplit(":", 1) for x in options.list_option(o, "--to") if ":" in x) if ev.get("edge") else {}
+    picks = (
+        dict(x.rsplit(":", 1) for x in options.list_option(o, "--to") if ":" in x)
+        if ev.get("edge") or ev.get("away")
+        else {}
+    )
     for n, e in list(s["units"].items()):
         if e["side"] != "Enemy" or e.get("card") not in s["cards"]:
             continue
@@ -807,19 +866,29 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
         c = state.card(s, e["card"])
         how, rule = "falls straight back", "8.6.1C, Normandy M1 p.18"
         s["event_units"].append(n)  # no Activity Check in the check segment (prepare_enemy_check)
-        if ev.get("edge"):
-            cands, stay = edge_fall_back(s, e, us_cards)
+        if ev.get("edge") or ev.get("away"):
+            cands, stay = away_fall_back(s, e) if ev.get("away") else edge_fall_back(s, e, us_cards)
             if stay:
+                s["event_units"].remove(n)  # L859: it does not act, so it keeps its Activity Check
                 prot.append(f"{n} {stay}, stays [mission event Fall Back]")
                 continue
             target = cands[0] if len(cands) == 1 else picks.get(n)
             if target not in cands:
-                raise rules.Violation(
-                    f"Fall Back of {n}: {', '.join(cands)} are equally close to a map edge and equally far from "
-                    f'the US units, draw R# (column {len(cands)}) and book the event with --to="{n}:<card>"'
-                    "[,<unit>:<card>..] [mission event Fall Back]"
+                equal = (
+                    "lead away from the closest US unit with the same Cover & Concealment value"
+                    if ev.get("away")
+                    else "are equally close to a map edge and equally far from the US units"
                 )
-            how, rule = "falls back towards the closest map edge", "8.6.1C, mission event Fall Back"
+                raise rules.Violation(
+                    f"Fall Back of {n}: {', '.join(cands)} {equal}, draw R# (column {len(cands)}) and book the event "
+                    f'with --to="{n}:<card>"[,<unit>:<card>..] [mission event Fall Back]'
+                )
+            how = (
+                "falls back away from the closest US unit"
+                if ev.get("away")
+                else "falls back towards the closest map edge"
+            )
+            rule = "8.6.1C, mission event Fall Back"
         else:
             target = geometry.card_at(s, c["row"] + 1, c["column"])
         if target is None:
@@ -831,10 +900,12 @@ def _enemy_fall_back(s, ev, o, prot, i, without_us):
                     reason="Fall Back over the map edge" + state.open_reading(s, "U18_fall_back_edge_offmap"),
                 )
             else:
+                s["event_units"].remove(n)
                 prot.append(f"{n}: no card behind {e['card']}, stays (map edge) [8.6.3]")
             continue
         if enemy.restricted_mover(e) and fire.vof_against(s, target, "Enemy") is not None:
             # = E90 [RULE 4.2.5 p.26]: Paralyzed/Litter Teams only onto a card without VOF
+            s["event_units"].remove(n)
             prot.append(f"{n} ({e['type']}): VOF on {target}, no Fall Back possible, stays [RULE 4.2.5 p.26, E90]")
             continue
         # the one enemy move path (ammo surplus, Deep Bunker left, best free cover, Exposed, mine check)

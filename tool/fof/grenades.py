@@ -29,13 +29,14 @@ def grenade_back_note(s, thrower, target, success, name=None):
         return (
             f"{who}: no response throw from the {cv['type']} (no Point Blank attack from inside) [5.3.2, 7.10.5, K31]"
         )
-    if target["type"] not in ("Paralyzed Team", "Litter Team", "Fire Team", "Assault Team"):
+    lat = state.is_lat(target) or state.fire_team_side(target)  # L855 [RULE 6.5]: a named Fire Team side is a LAT too
+    if not lat:
         # L751 [RULE 7.10.1 p.54] only a unit with a printed VOF rating can attempt a Grenade Attack, so an HQ, Staff
         # or FO without a VOF makes no response throw either [7.10.5]
         if target.get("vof_rating") in (None, "", "None"):
             return f"{who}: no response throw, no printed VOF rating [7.10.1, 7.10.5]"
         return f"{who}: free response throw at the attacker (Good Order, same card) [7.10.5]"
-    if target.get("vof_rating") and success:
+    if success and (target.get("ft_vof") if state.fire_team_side(target) else target.get("vof_rating")):
         return f"{who} (unpinned LAT with VOF): free response throw at the attacker [7.10.5]"
     return f"{who}: no response throw (a LAT only with a VOF and only after a successful attack) [7.10.5]"
 
@@ -79,7 +80,11 @@ def open_grenade_response(s, name, e):
 
 
 def note_crest(s, from_card, g, markers):
-    """L746: count the Grenade markers that reached the unit g across the crest (Heartbreak Ridge M5 p.34)."""
+    """L746: count the Grenade markers that reached the unit g across the crest (Heartbreak Ridge M5 p.34).
+    L854 [RULE 5.2.3 p.36]: note a Ranged Grenade Attack that came across a dark edge, for the higher C&C value."""
+    if from_card and from_card != g["card"]:
+        if geometry.edge(state.card(s, g["card"]), geometry.direction(s, g["card"], from_card)) != "white":
+            g["grenade_dark"] = from_card
     if from_card and geometry.crest_crossed(s, from_card, g["card"]):
         g["grenade_crest"] = g.get("grenade_crest", 0) + markers
 
@@ -167,6 +172,7 @@ def grenade_expires(s, e, name, prot):
         e["grenade"] = []
         e.pop("grenade_critical", None)
         e.pop("grenade_crest", None)
+        e.pop("grenade_dark", None)
         if rest:
             # K32: the target was the stack; while part of it stays, the Grenade marker stays with it, no Grenade Miss
             prot.append(
@@ -297,7 +303,12 @@ def _check_ranged_grenade(s, recipient, target_name, target_card, rg):
         raise rules.Violation(
             f"Ranged Grenade Attack must follow the card's PDF (PDF from {own_card} to {', '.join(sorted(pdf_targets))}); Shift Fire first [RULE 7.10.1 p.55]"
         )
-    if state.units_on(s, own_card, "Enemy"):
+    # L812 [RULE 7.10.1 p.55] only for a unit engaged at Point Blank: an Unspotted enemy that fires at nobody
+    # on the card (a Spotter) is no combat
+    if any(
+        s["units"][m].get("spotted", True) or s["units"][m].get("target") == own_card
+        for m in state.units_on(s, own_card, "Enemy")
+    ):
         raise rules.Violation("No Ranged Grenade Attack out of Point Blank combat [RULE 7.10.1 p.55]")
     blocking_side = state.opponent_of_side(recipient["side"]) if mortar else None  # a mortar fires over friendly units
     if any(state.units_on(s, k, blocking_side) for k in geometry.line_between(s, own_card, target_card) or []):

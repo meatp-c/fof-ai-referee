@@ -59,7 +59,10 @@ def read_commands(text):
     for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith("#"):
-            cmds.append(shlex.split(line))
+            try:
+                cmds.append(shlex.split(line))
+            except ValueError as err:
+                raise SystemExit(f"cannot read the command line ({err}), quote it: {line}") from None
     return cmds
 
 
@@ -88,7 +91,7 @@ def shorten(out, show_all):
     """Default: everything except the ALLOWED headers (the order line below them names action and cost)."""
     if show_all:
         return out
-    return "\n".join(ln for ln in out.splitlines() if not ln.startswith("ALLOWED"))
+    return "\n".join(ln for ln in out.splitlines() if not ln.startswith("ALLOWED ["))
 
 
 def git(*args):
@@ -146,6 +149,8 @@ def main():
     cmds = read_commands(sys.stdin.read())
     if not cmds:
         raise SystemExit("no commands on stdin")
+    if opts["probe"] and any(c[0] in ("draw", "ziehen") for c in cmds):
+        raise SystemExit("no draw in a probe: it would show the next cards of the deck")  # L887
     game = opts["game"] or migrate.path(ROOT, ".current_game").read_text(encoding="utf-8").strip()
     real = ROOT / game
     migrate.adopt(real)  # game_state.json and history/ instead of the names of an earlier release
